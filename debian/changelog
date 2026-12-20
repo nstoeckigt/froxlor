@@ -4,7 +4,20 @@ froxlor (2.3.19-dev) stable; urgency=medium
     (https://github.com/nstoeckigt/froxlor), based on upstream Froxlor 2.3.19;
     not supported by the Froxlor Team
 
-  [ 2026-12-20: fixes after the upstream merge ]
+  [ 2026-12-20: fork attribution in docs and panel ]
+  * Docs: README, SECURITY.md, CONTRIBUTING and the issue/PR templates mark
+    the repo as unofficial fork, not supported by the Froxlor Team; issues,
+    security reports and packages go to the fork, upstream links labelled
+  * composer.json: homepage/support point to the fork, fork maintainer
+    added as author
+  * Panel: error reports are no longer mailed to the froxlor team
+    (error-reports@froxlor.org); the report page only shows the report and
+    links to the fork's issue tracker; footer marks the unofficial fork build
+  * Panel: version check and auto-update (version/autoupdate.froxlor.org) are
+    disabled for the fork build, they would replace it with upstream Froxlor
+  * fr/it default mail templates no longer sign as the froxlor team
+
+  [ 2026-12-20: post-merge fixes (build of commit 4072a83b) ]
   * Update chain: the bridge also covers fresh installs of the previous fork
     package (2.3.16 / 202610220) and installs already stuck on
     2.3.19-dev / 202610220, which only replay the database steps
@@ -21,7 +34,7 @@ froxlor (2.3.19-dev) stable; urgency=medium
   * Packaging: package marked as unofficial fork build; Maintainer and
     Homepage point to the fork, postinst names the fork's issue tracker
 
-  [ 2026-12-20: upstream Froxlor 2.3.19 (tag v2.3.19-dev-20261220-b96f18fd) ]
+  [ 2026-12-20: upstream Froxlor 2.3.19 (build of commit b96f18fd) ]
   * Merge upstream Froxlor v2 branch (2.3.19; upstream security releases
     2.3.17 - 2.3.19) into the fork; these changes are upstream Froxlor's
   * VERSION=2.3.19-dev, DBVERSION=202612200

@@ -1,6 +1,6 @@
 ---
 name: Feature request
-about: Suggest an idea for this project
+about: Suggest an idea for the nstoeckigt/froxlor fork (not upstream Froxlor)
 title: ''
 labels: ''
 assignees: ''

@@ -58,7 +58,8 @@ if (!empty($errid)) {
 		];
 
 		// build mail-content
-		$mail_body = "Dear froxlor-team,\n\n";
+		// fork: the report is meant for the fork's issue tracker, not for the froxlor team
+		$mail_body = "Error report for the unofficial froxlor fork build (" . Froxlor::FORK_URL . "):\n\n";
 		$mail_body .= "the following error has been reported by a user:\n\n";
 		$mail_body .= "-------------------------------------------------------------\n";
 		$mail_body .= $_error['code'] . ' ' . $_error['message'] . "\n\n";
@@ -76,38 +77,15 @@ if (!empty($errid)) {
 		$mail_body .= "End of report";
 		$mail_html = nl2br($mail_body);
 
-		// send actual report to dev-team
-		if (Request::post('send') == 'send') {
-			// send mail and say thanks
-			$_mailerror = false;
-			try {
-				$mail->Subject = '[Froxlor] Error report by user';
-				$mail->AltBody = $mail_body;
-				$mail->MsgHTML($mail_html);
-				$mail->AddAddress('error-reports@froxlor.org', 'Froxlor Developer Team');
-				$mail->Send();
-			} catch (\PHPMailer\PHPMailer\Exception $e) {
-				$mailerr_msg = $e->errorMessage();
-				$_mailerror = true;
-			} catch (Exception $e) {
-				$mailerr_msg = $e->getMessage();
-				$_mailerror = true;
-			}
-
-			if ($_mailerror) {
-				// error when reporting an error...LOLFUQ
-				Response::standardError('send_report_error', $mailerr_msg);
-			}
-
-			// finally remove error from fs
-			@unlink($err_file);
-			Response::standardSuccess('sent_error_report', '', ['filename' => 'index.php']);
-		}
+		// fork: upstream mails the report to error-reports@froxlor.org. This fork build is not
+		// supported by the froxlor team, so nothing is sent; the report is only shown, to be
+		// submitted to the fork's issue tracker (admins) or passed on to the provider (customers).
 		// show a nice summary of the error-report
 		// before actually sending anything
 		UI::view('user/error_report.html.twig', [
 			'mail_html' => $mail_body,
-			'errorid' => $errid
+			'errorid' => $errid,
+			'fork_issues_url' => Froxlor::FORK_URL . '/issues'
 		]);
 	} else {
 		Response::redirectTo($filename);

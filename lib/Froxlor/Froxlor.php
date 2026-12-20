@@ -41,6 +41,10 @@ final class Froxlor
 
 	const DOCS_URL = 'https://docs.froxlor.org';
 
+	// fork: this is an unofficial fork build that is not maintained or supported by the
+	// froxlor team; support, bug reports and updates come from the fork's repository
+	const FORK_URL = 'https://github.com/nstoeckigt/froxlor';
+
 	/**
 	 * return path to where froxlor is installed, e.g.
 	 * /var/www/froxlor/

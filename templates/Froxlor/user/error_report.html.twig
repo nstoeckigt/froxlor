@@ -10,17 +10,13 @@
 {% endblock %}
 
 {% block content %}
-	<form action="{{ linker({'section':'index','page':'send_error_report','errorid':errorid}) }}" class="col-12 d-flex flex-column" method="post" enctype="application/x-www-form-urlencoded">
-		<div class="alert alert-primary" role="alert">{{ lng('error.send_report_desc')|raw }}</div>
+	{# fork: nothing is sent to the froxlor team, the report is shown for manual submission #}
+	<div class="col-12 d-flex flex-column">
+		<div class="alert alert-warning" role="alert">{{ lng('error.send_report_desc_fork', [fork_issues_url, fork_issues_url])|raw }}</div>
 		<code class="border rounded bg-white p-2 mb-3">{{ mail_html|nl2br }}</code>
 
-		<div>
-			<input type="hidden" name="csrf_token" value="{{ csrf_token }}"/>
-			<input type="hidden" name="send" value="send"/>
-
-			<div class="col-12 text-end">
-				<button type="submit" class="btn btn-primary">{{ lng('error.send_report') }}</button>
-			</div>
+		<div class="col-12 text-end">
+			<a href="{{ fork_issues_url }}" class="btn btn-primary" rel="external noopener" target="_blank">{{ lng('error.send_report_fork') }}</a>
 		</div>
-	</form>
+	</div>
 {% endblock %}

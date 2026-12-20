@@ -44,6 +44,8 @@ class AutoUpdate
 	const ERR_COULDNOTEXTRACT = 8;
 	const ERR_CHKSUM_MISMATCH = 9;
 	const ERR_MINPHP = 10;
+	// fork: version check / auto-update are disabled for this unofficial fork build
+	const ERR_FORK_BUILD = 12;
 
 	private static $latestversion = "";
 
@@ -61,6 +63,13 @@ class AutoUpdate
 	 */
 	public static function checkVersion(): int
 	{
+		// fork: version.froxlor.org only knows upstream releases and autoupdate.froxlor.org
+		// would replace the fork's files with an upstream release (dropping the fork's
+		// changes), so this fork build never asks or downloads from the froxlor team's servers
+		if (self::isForkBuild()) {
+			return self::ERR_FORK_BUILD;
+		}
+
 		$result = self::checkPrerequisites();
 
 		if ($result == 0) {
@@ -97,6 +106,11 @@ class AutoUpdate
 
 	public static function downloadZip(string $newversion)
 	{
+		// fork: see checkVersion()
+		if (self::isForkBuild()) {
+			return self::ERR_FORK_BUILD;
+		}
+
 		// define files to get
 		$toLoad = str_replace('{version}', $newversion, self::RELEASE_URI);
 		$toCheck = str_replace('{version}', $newversion, self::CHECKSUM_URI);
@@ -140,6 +154,11 @@ class AutoUpdate
 
 	public static function extractZip(string $localArchive): int
 	{
+		// fork: see checkVersion()
+		if (self::isForkBuild()) {
+			return self::ERR_FORK_BUILD;
+		}
+
 		if (!file_exists($localArchive)) {
 			return self::ERR_ZIPNOTFOUND;
 		}
@@ -158,6 +177,17 @@ class AutoUpdate
 			return 0;
 		}
 		return self::ERR_COULDNOTEXTRACT;
+	}
+
+	/**
+	 * fork: true for the unofficial fork build (Froxlor::FORK_URL is set), which is updated
+	 * via the fork's Debian package or git repository and not via the froxlor team's servers
+	 *
+	 * @return bool
+	 */
+	private static function isForkBuild(): bool
+	{
+		return defined(Froxlor::class . '::FORK_URL') && !empty(Froxlor::FORK_URL);
 	}
 
 	private static function checkPrerequisites(): int

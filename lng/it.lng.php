@@ -956,7 +956,7 @@ return [
 		],
 		'password_reset' => [
 			'subject' => 'Reimposta password',
-			'mailbody' => 'Salve {USERNAME},\\n\\nla tua password froxlor è stata reimpostata!\\nLa nuova password è: {LINK}\\n\\nGrazie,\\n Team froxlor',
+			'mailbody' => 'Salve {USERNAME},\\n\\nla tua password froxlor è stata reimpostata!\\nLa nuova password è: {LINK}\\n\\nGrazie,\\nil tuo amministratore',
 		],
 		'new_database_by_customer' => [
 			'subject' => '[froxlor] Nuovo database creato',
@@ -969,7 +969,7 @@ Password: {DB_PASS}
 Descrizione: {DB_DESC}
 DB-Hostname: {DB_SRV}
 {PMA_URI}
-Cordiali Saluti, Team froxlor',
+Cordiali Saluti, il tuo amministratore',
 		],
 		'new_ftpaccount_by_customer' => [
 			'subject' => 'Nuovo utente ftp creato',
@@ -981,14 +981,14 @@ Nome utente: {USR_NAME}
 Password: {USR_PASS}
 Percorso: {USR_PATH}
 
-Cordiali Saluti, Team froxlor',
+Cordiali Saluti, il tuo amministratore',
 		],
 		'trafficmaxpercent' => [
-			'mailbody' => 'Salve {NAME},\\n\\nhai utilizzato {TRAFFICUSED} MB di {TRAFFIC} MB traffico disponibile.\\nQuesto è più del {MAX_PERCENT}%%.\\n\\nCordiali Saluti, il Team froxlor',
+			'mailbody' => 'Salve {NAME},\\n\\nhai utilizzato {TRAFFICUSED} MB di {TRAFFIC} MB traffico disponibile.\\nQuesto è più del {MAX_PERCENT}%%.\\n\\nCordiali Saluti, il tuo amministratore',
 			'subject' => 'Raggiunto il limite di traffico',
 		],
 		'diskmaxpercent' => [
-			'mailbody' => 'Salve {NAME},\\n\\nhai utilizzato {DISKUSED} MB di {DISKAVAILABLE} MB di spazio disponibile.\\nQuesto è più del {MAX_PERCENT}%%.\\n\\nCordiali Saluti, il Team froxlor',
+			'mailbody' => 'Salve {NAME},\\n\\nhai utilizzato {DISKUSED} MB di {DISKAVAILABLE} MB di spazio disponibile.\\nQuesto è più del {MAX_PERCENT}%%.\\n\\nCordiali Saluti, il tuo amministratore',
 			'subject' => 'Raggiungere il limite di spazio su disco',
 		],
 	],

@@ -1,3 +1,10 @@
+<!-- fork: nstoeckigt -->
+<!-- This is a pull request against the unofficial fork nstoeckigt/froxlor,
+     not upstream Froxlor. Changes meant for upstream Froxlor belong to
+     https://github.com/Froxlor/Froxlor (branch v2). Add a bullet for your
+     change to debian/changelog. -->
+<!-- /fork -->
+
 # Description
 
 Please include a summary of the change and which issue is fixed if any. Please also include relevant motivation and context. List any dependencies that are required for this change.

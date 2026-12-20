@@ -404,7 +404,7 @@ return [
 		'selectserveralias_desc' => 'Choose whether froxlor should create a wildcard-entry (*.domain.tld), a WWW-alias (www.domain.tld) or no alias at all',
 		'show_news_feed' => [
 			'title' => 'Show news-feed on admin-dashboard',
-			'description' => 'Enable this to show the official froxlor newsfeed (https://inside.froxlor.org/news/) on your dashboard and never miss important information or release-announcements.',
+			'description' => 'Enable this to show the official froxlor newsfeed (https://inside.froxlor.org/news/) on your dashboard and never miss important information or release-announcements.<br /><small>Note: this feed is published by the upstream froxlor team; its release-announcements refer to upstream releases, not to this unofficial fork build.</small>',
 		],
 		'cronsettings' => 'Cronjob settings',
 		'integritycheck' => 'Database validation',
@@ -1014,6 +1014,9 @@ return [
 		'send_report_desc' => 'Thank you for reporting this error and helping us to improve froxlor.<br />This is the email which will be sent to the froxlor developer team:',
 		'send_report' => 'Send report',
 		'send_report_error' => 'Error when sending report: <br />%s',
+		// fork: the error report is not sent to the froxlor team, %1$s = fork issue tracker url
+		'send_report_desc_fork' => 'froxlor on this server is an unofficial fork build that is not maintained or supported by the froxlor team, so this report is <strong>not</strong> sent anywhere and must not be sent to the froxlor team.<br />Administrators: please report the error at <a href="%1$s" rel="external noopener" target="_blank">%1$s</a> (remove any personal or customer data first).<br />Customers: please pass this report on to your administrator / hosting provider.',
+		'send_report_fork' => 'Open the fork\'s issue tracker',
 		'notallowedtouseaccounts' => 'Your account does not allow using IMAP/POP3. You cannot add email accounts.',
 		'cannotdeletehostnamephpconfig' => 'This PHP-configuration is used by the froxlor-vhost and cannot be deleted.',
 		'cannotdeletedefaultphpconfig' => 'This PHP-configuration is set as default and cannot be deleted.',
@@ -1038,6 +1041,8 @@ return [
 		'autoupdate_9' => 'The downloaded file did not pass the integrity check. Please try to update again.',
 		'autoupdate_10' => 'Minimum supported version of PHP is 7.4.0',
 		'autoupdate_11' => 'Webupdate is disabled',
+		// fork: version check and auto-update are disabled for the fork build
+		'autoupdate_12' => 'This is an unofficial fork build of froxlor (https://github.com/nstoeckigt/froxlor), it is not maintained or supported by the froxlor team. Version check and auto-update are disabled: version.froxlor.org and autoupdate.froxlor.org only know upstream releases and would replace the fork with one. Update with the fork\'s Debian package or from its git repository instead.',
 		'mailaccistobedeleted' => 'Another account with the same name (%s) is currently being deleted and can therefore not be added at this moment.',
 		'customerhasongoingexportjob' => 'There is already a data export job waiting to be processed, please be patient.',
 		'exportfunctionnotenabled' => 'The export function is not enabled',
@@ -1367,6 +1372,8 @@ Yours sincerely, your administrator',
 		'search' => 'Search',
 		'used' => 'used',
 		'translator' => 'Translator',
+		// fork: footer notice, %1$s = fork url
+		'fork_notice' => 'Unofficial fork build (<a href="%1$s" rel="external noopener" target="_blank">%1$s</a>), not maintained or supported by the froxlor team',
 		'reset' => 'Discard changes',
 		'pathDescription' => 'If the directory doesn\'t exist, it will be created automatically.',
 		'pathDescriptionEx' => '<br /><br /><span class="text-danger">Please note:</span> The path <code>/</code> is not allowed due to administrative settings, it will automatically be set to <code>/chosen.subdomain.tld/</code> if not set to another directory.',
@@ -2094,6 +2101,15 @@ Yours sincerely, your administrator',
 		'allow_error_report_admin' => [
 			'title' => 'Allow administrators/resellers to report database-errors to froxlor',
 			'description' => 'Please note: Never send any personal (customer-)data to us!',
+		],
+		// fork: error reports are only shown, never sent to the froxlor team
+		'allow_error_report_admin_fork' => [
+			'title' => 'Allow administrators/resellers to view database-error reports',
+			'description' => 'Shows a "Report error" button on database errors. This unofficial fork build does not send the report anywhere (in particular not to the froxlor team); it is displayed for manual submission to the fork\'s issue tracker (https://github.com/nstoeckigt/froxlor/issues). Never publish any personal (customer-)data!',
+		],
+		'allow_error_report_customer_fork' => [
+			'title' => 'Allow customers to view database-error reports',
+			'description' => 'Shows a "Report error" button on database errors. This unofficial fork build does not send the report anywhere (in particular not to the froxlor team); customers are asked to pass it on to their administrator / hosting provider.',
 		],
 		'allow_error_report_customer' => [
 			'title' => 'Allow customers to report database-errors to froxlor',

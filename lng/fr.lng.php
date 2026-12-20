@@ -406,20 +406,20 @@ return [
 	],
 	'mails' => [
 		'pop_success' => [
-			'mailbody' => 'Bonjour,\\n\\nvotre accès POP3 / IMAP {EMAIL}\\na été créé avec succès.\\n\\nCeci est un e-mail généré automatiquement, veuillez ne pas répondre à ce message.\\n\\nCordialement,\\nL\'équipe froxlor\\nhttp://www.froxlor.org',
+			'mailbody' => 'Bonjour,\\n\\nvotre accès POP3 / IMAP {EMAIL}\\na été créé avec succès.\\n\\nCeci est un e-mail généré automatiquement, veuillez ne pas répondre à ce message.\\n\\nCordialement,\\nVotre administrateur',
 			'subject' => 'Accès POP3 / IMAP créé',
 		],
 		'createcustomer' => [
-			'mailbody' => 'Bonjour {FIRSTNAME} {NAME},\\n\\nVous trouverez ci-dessous vos informations d\'accès au panel d\'administration :\\n\\nAdresse d\'administration : http://demo.froxlor.org\\n\\nIdentifiant : {USERNAME}\\nMot de passe : {PASSWORD}\\n\\nCordialement,\\nL\'équipe froxlor\\nhttp://www.froxlor.org\\n',
+			'mailbody' => 'Bonjour {FIRSTNAME} {NAME},\\n\\nVous trouverez ci-dessous vos informations d\'accès au panel d\'administration :\\n\\nIdentifiant : {USERNAME}\\nMot de passe : {PASSWORD}\\n\\nCordialement,\\nVotre administrateur\\n',
 			'subject' => 'froxlor : Informations pour votre accès au panel d\'administration',
 		],
 		'pop_success_alternative' => [
-			'mailbody' => 'Bonjour,\\n\\nVotre compte e-mail {EMAIL} a été correctement créé.\\n\\nVotre mot de passe est : {PASSWORD}.\\n\\nCeci est un message généré automatiquemenent, veuillez ne pas répondre à cet e-mail car il ne serait être consulter.\\n\\nCordialement,\\nL\'équipe froxlor.',
+			'mailbody' => 'Bonjour,\\n\\nVotre compte e-mail {EMAIL} a été correctement créé.\\n\\nVotre mot de passe est : {PASSWORD}.\\n\\nCeci est un message généré automatiquemenent, veuillez ne pas répondre à cet e-mail car il ne serait être consulter.\\n\\nCordialement,\\nVotre administrateur',
 			'subject' => 'Compte e-mail correctement créé',
 		],
 		'password_reset' => [
 			'subject' => 'réinitialisation du mot de passe',
-			'mailbody' => 'Bonjour {USERNAME},\\n\\nVotre mot de passe pour froxlor a été réinitialiser !\\nLe nouveau mot de passe est : {LINK}\\n\\nCordialement,\\nL\'équipe froxlor.',
+			'mailbody' => 'Bonjour {USERNAME},\\n\\nVotre mot de passe pour froxlor a été réinitialiser !\\nLe nouveau mot de passe est : {LINK}\\n\\nCordialement,\\nVotre administrateur',
 		],
 	],
 	'menu' => [

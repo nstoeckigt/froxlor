@@ -6,22 +6,25 @@
 		"administration",
 		"php"
 	],
-	"homepage": "https://www.froxlor.org",
+	"homepage": "https://github.com/nstoeckigt/froxlor",
 	"license": "GPL-2.0-or-later",
 	"authors": [
 		{
 			"name": "Michael Kaufmann",
 			"email": "team@froxlor.org",
 			"role": "Lead Developer"
+		},
+		{
+			"name": "Nico Stöckigt",
+			"email": "nico@nstoeckigt.de",
+			"role": "Fork maintainer"
 		}
 	],
 	"support": {
-		"email": "team@froxlor.org",
-		"issues": "https://github.com/Froxlor/Froxlor/issues",
-		"forum": "https://forum.froxlor.org/",
-		"source": "https://github.com/Froxlor/Froxlor",
-		"docs": "https://docs.froxlor.org/",
-		"chat": "https://discord.froxlor.org/"
+		"issues": "https://github.com/nstoeckigt/froxlor/issues",
+		"source": "https://github.com/nstoeckigt/froxlor",
+		"security": "https://github.com/nstoeckigt/froxlor/security/advisories/new",
+		"docs": "https://docs.froxlor.org/"
 	},
 	"funding": [
 		{

@@ -1,5 +1,30 @@
 # froxlor's Security Policy
 
+<!-- fork: nstoeckigt -->
+> [!IMPORTANT]
+> **This repository is the unofficial fork
+> [nstoeckigt/froxlor](https://github.com/nstoeckigt/froxlor), not upstream
+> Froxlor.** The Froxlor Team is not responsible for this fork.
+>
+> **Reporting a vulnerability in this fork:** report it privately via the
+> fork's [GitHub Security Advisories](https://github.com/nstoeckigt/froxlor/security/advisories/new).
+> This applies to vulnerabilities in fork-only code (e.g. service separation,
+> the fork's distribution configs) and in the fork's Debian packages
+> (`froxlor_*-dev_all.deb` from https://github.com/nstoeckigt/froxlor/releases).
+> Please do not open public issues for security problems.
+>
+> **Vulnerabilities that also affect upstream Froxlor** (i.e. reproducible on
+> an official upstream release) should additionally be reported to upstream
+> Froxlor as described in upstream's policy below. Please do not send
+> reports about fork-only code or fork packages to the Froxlor Team.
+>
+> Supported in this fork: only the latest `-dev` build of the fork's `main`
+> branch.
+>
+> Everything below is **upstream Froxlor's** security policy; "we" there
+> means the Froxlor Team and the links refer to upstream Froxlor.
+<!-- /fork -->
+
 Welcome and thanks for taking interest in [froxlor](https://froxlor.org)!
 
 We are mostly interested in reports by actual froxlor users but all high quality contributions are welcome.
@@ -45,5 +70,11 @@ Only reproducible issues on a default/clean setup from the latest stable release
 - anything in `/tests`
 
 ## Reporting a Vulnerability
+
+<!-- fork: nstoeckigt -->
+*Upstream Froxlor's reporting channel. For this fork, report via
+https://github.com/nstoeckigt/froxlor/security/advisories/new (see the notice
+at the top).*
+<!-- /fork -->
 
 If you think you have found a vulnerability in froxlor, please report it privately via [GitHub Security Advisories](https://github.com/froxlor/froxlor/security/advisories/new). This is the only channel we accept security reports through; please do not report vulnerabilities via email, public issues, pull requests or social media. Also, please give us appropriate time to fix the issue and build update-packages before publishing anything into the wild.

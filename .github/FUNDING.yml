@@ -1,4 +1,6 @@
 # These are supported funding model platforms
+# fork: nstoeckigt - these funding links support the upstream Froxlor
+# developers (Froxlor Team), not the maintainer of this fork.
 
 github: d00p
 custom: ['https://paypal.me/Froxlor']

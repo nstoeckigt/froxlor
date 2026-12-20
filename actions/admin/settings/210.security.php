@@ -65,7 +65,8 @@ return [
 					'required_otp' => true
 				],
 				'system_allow_error_report_admin' => [
-					'label' => lng('serversettings.allow_error_report_admin'),
+					// fork: reports are only shown, not sent to the froxlor team (see error_report.php)
+					'label' => lng('serversettings.allow_error_report_admin_fork'),
 					'settinggroup' => 'system',
 					'varname' => 'allow_error_report_admin',
 					'type' => 'checkbox',
@@ -74,7 +75,8 @@ return [
 					'required_otp' => true
 				],
 				'system_allow_error_report_customer' => [
-					'label' => lng('serversettings.allow_error_report_customer'),
+					// fork: reports are only shown, not sent to the froxlor team (see error_report.php)
+					'label' => lng('serversettings.allow_error_report_customer_fork'),
 					'settinggroup' => 'system',
 					'varname' => 'allow_error_report_customer',
 					'type' => 'checkbox',
