@@ -1,0 +1,15 @@
+# Installed by the froxlor package of the unofficial fork nstoeckigt/froxlor
+# (https://github.com/nstoeckigt/froxlor). This fork is NOT maintained or
+# supported by the froxlor team.
+#
+# Upstream froxlor (apt repository deb.froxlor.org, Release "Origin: froxlor.org")
+# ships a package with the same name "froxlor". Without this pin, apt would
+# install it as an "upgrade" as soon as upstream publishes a higher version,
+# silently replacing the fork and its changes (service separation etc.).
+#
+# Priority -1 means: never install "froxlor" from that repository.
+# To switch back to upstream froxlor, remove this file (or purge the fork
+# package, which removes it) and then install froxlor from deb.froxlor.org.
+Package: froxlor
+Pin: release o=froxlor.org
+Pin-Priority: -1

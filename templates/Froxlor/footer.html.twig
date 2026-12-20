@@ -9,8 +9,10 @@
 			{% endif %}
 		{% endif %}
 		&copy; 2009-{{ "now"|date("Y") }} by <a href="https://www.froxlor.org/" rel="external" target="_blank">the froxlor team</a><br>
-		{# fork: make clear that the froxlor team is not responsible for this fork build #}
+		{# fork: make clear that the froxlor team is not responsible for this fork build (admins only) #}
+		{% if userinfo is defined and userinfo.adminsession is defined and userinfo.adminsession == 1 %}
 		<small>{{ lng('panel.fork_notice', [constant('\\Froxlor\\Froxlor::FORK_URL')])|raw }}</small><br>
+		{% endif %}
 		{% if install_mode is not defined %}
 			{% if (get_setting('panel.imprint_url') != '') %}<a href="{{ get_setting('panel.imprint_url') }}" target="_blank" class="footer-link">{{ lng('imprint') }}</a>{% endif %}
 			{% if (get_setting('panel.terms_url') != '') %}<a href="{{ get_setting('panel.terms_url') }}" target="_blank" class="footer-link">{{ lng('terms') }}</a>{% endif %}

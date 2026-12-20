@@ -8,6 +8,10 @@ case "$1" in
     configure)
         echo "Hinweis: Inoffizieller Fork-Build (nstoeckigt/froxlor), nicht vom Froxlor Team -"
         echo "  Probleme bitte an https://github.com/nstoeckigt/froxlor/issues melden, nicht an das Froxlor Team."
+        echo "  Das Paket \"froxlor\" aus dem offiziellen Repository deb.froxlor.org wird per apt-Pinning"
+        echo "  gesperrt (/etc/apt/preferences.d/froxlor-nstoeckigt-fork), damit apt diesen Fork nicht"
+        echo "  durch ein Upstream-Update ersetzt. Ein manuell installiertes Upstream-Paket"
+        echo "  (z.B. dpkg -i froxlor_*.deb) ersetzt den Fork samt seiner Änderungen."
 
         # Wenn userdata.inc.php existiert -> Update-Szenario
         if [ -f "$USERDATA" ]; then

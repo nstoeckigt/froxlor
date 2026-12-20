@@ -7,6 +7,8 @@ on:
 
 jobs:
   build_docs:
+    # fork: only upstream may trigger the upstream Froxlor/Documentation build
+    if: github.repository == 'Froxlor/Froxlor'
     runs-on: ubuntu-latest
     steps:
       - env:

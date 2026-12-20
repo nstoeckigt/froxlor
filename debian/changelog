@@ -4,7 +4,16 @@ froxlor (2.3.19-dev) stable; urgency=medium
     (https://github.com/nstoeckigt/froxlor), based on upstream Froxlor 2.3.19;
     not supported by the Froxlor Team
 
-  [ 2026-12-20: fork attribution in docs and panel ]
+  [ 2026-12-20: protect the fork from upstream packages ]
+  * Packaging: ship /etc/apt/preferences.d/froxlor-nstoeckigt-fork
+    (conffile), pinning "froxlor" from deb.froxlor.org (Origin froxlor.org)
+    to -1, so apt never replaces this fork build with upstream Froxlor
+  * postinst explains the apt pin and that a manually installed upstream
+    package replaces the fork and its changes
+  * Panel: the unofficial-fork footer notice is shown to admins only
+  * CI: the upstream documentation build is never triggered from the fork
+
+  [ 2026-12-20: fork attribution in docs and panel (build of commit 67084a4e) ]
   * Docs: README, SECURITY.md, CONTRIBUTING and the issue/PR templates mark
     the repo as unofficial fork, not supported by the Froxlor Team; issues,
     security reports and packages go to the fork, upstream links labelled
