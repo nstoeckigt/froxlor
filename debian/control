@@ -1,5 +1,5 @@
 Package: froxlor
-Version: 2.3.19-dev
+Version: 2.3.19+ss-1
 Section: web
 Priority: optional
 Architecture: all

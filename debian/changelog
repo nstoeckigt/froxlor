@@ -1,10 +1,14 @@
-froxlor (2.3.19-dev) stable; urgency=medium
+froxlor (2.3.19+ss-1) stable; urgency=medium
 
   * Unofficial build of the nstoeckigt/froxlor fork
     (https://github.com/nstoeckigt/froxlor), based on upstream Froxlor 2.3.19;
     not supported by the Froxlor Team
+  * Packaging: new version scheme <upstream>+ss-<n> ("ss" = service
+    separation, n = build counter per upstream release), replacing the
+    "-dev" versions with date tags; the panel itself still reports
+    2.3.19-dev (Froxlor::VERSION, used by the update chain)
 
-  [ 2026-12-20: protect the fork from upstream packages ]
+  [ 2026-12-20: block upstream packages (build of commit c42b4fa9) ]
   * Packaging: ship /etc/apt/preferences.d/froxlor-nstoeckigt-fork
     (conffile), pinning "froxlor" from deb.froxlor.org (Origin froxlor.org)
     to -1, so apt never replaces this fork build with upstream Froxlor

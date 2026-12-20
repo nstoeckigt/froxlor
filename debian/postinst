@@ -24,7 +24,7 @@ case "$1" in
                 echo "  php $FROXLOR_DIR/bin/froxlor-cli froxlor:update --database --yes-to-all"
             fi
         else
-            echo "Froxlor 2.3.19-dev neu installiert unter $FROXLOR_DIR"
+            echo "Froxlor (inoffizieller Fork-Build) neu installiert unter $FROXLOR_DIR"
             echo ""
             echo "Nächste Schritte:"
             echo "  1. Richten Sie einen Webserver-VHost auf $FROXLOR_DIR ein"
