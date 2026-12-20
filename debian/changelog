@@ -1,17 +1,84 @@
 froxlor (2.3.19-dev) stable; urgency=medium
 
-  * Merge upstream v2 (2.3.19, security releases 2.3.17 - 2.3.19) into the fork
-  * VERSION=2.3.19-dev, DBVERSION=202612200
-  * Update chain: upstream steps first, fork steps appended after 2.3.19;
-    installs on 2.3.16-dev / 202610220 are moved back onto the upstream line
+  * Unofficial build of the nstoeckigt/froxlor fork
+    (https://github.com/nstoeckigt/froxlor), based on upstream Froxlor 2.3.19;
+    not supported by the Froxlor Team
 
- -- Froxlor Team <info@froxlor.org>  Sun, 20 Dec 2026 00:00:00 +0000
+  [ 2026-12-20: fixes after the upstream merge ]
+  * Update chain: the bridge also covers fresh installs of the previous fork
+    package (2.3.16 / 202610220) and installs already stuck on
+    2.3.19-dev / 202610220, which only replay the database steps
+  * nginx ACME snippet sets "disable_symlinks off" in the fork distros
+    (forky, plucky, questing, resolute, stonking); new test checks every
+    distro config
+  * Service separation: nginx writes its global files (default error handler,
+    log format) and creates its vhost dir in system.nginxconf_vhost instead
+    of the apache vhost dir, so apache's error handler is not overwritten
+  * nginx ACME symlink warning checks system.letsencryptacmeconf_nginx
+  * Packaging: correct install/update instructions in control and postinst
+    (web installer or froxlor:install, froxlor:update --database),
+    Depends default-mysql-server | mariadb-server
+  * Packaging: package marked as unofficial fork build; Maintainer and
+    Homepage point to the fork, postinst names the fork's issue tracker
+
+  [ 2026-12-20: upstream Froxlor 2.3.19 (tag v2.3.19-dev-20261220-b96f18fd) ]
+  * Merge upstream Froxlor v2 branch (2.3.19; upstream security releases
+    2.3.17 - 2.3.19) into the fork; these changes are upstream Froxlor's
+  * VERSION=2.3.19-dev, DBVERSION=202612200
+  * Fork: update chain runs upstream Froxlor steps first, fork steps after
+    2.3.19; installs on 2.3.16-dev / 202610220 are moved back onto the
+    upstream line
+
+ -- Nico Stöckigt <nico@nstoeckigt.de>  Sun, 20 Dec 2026 00:00:00 +0000
 
 froxlor (2.3.16-dev) stable; urgency=medium
 
-  * Merge upstream v2 (2.3.16) into service-separation fork
-  * VERSION=2.3.16-dev, DBVERSION=202608210
-  * Service Separation feature included
-  * Automatic database update chain on package upgrade
+  * Unofficial build of the nstoeckigt/froxlor fork
+    (https://github.com/nstoeckigt/froxlor), based on upstream Froxlor 2.3.16;
+    not supported by the Froxlor Team
 
- -- Froxlor Team <info@froxlor.org>  Wed, 21 Oct 2026 00:00:00 +0000
+  [ 2026-10-22: fixes (tag v2.3.16-dev-20261022-46f8e2f2) ]
+  * postinst runs the database update via
+    "bin/froxlor-cli froxlor:update --database" instead of admin_updates.php
+  * Update step resets system.letsencryptacmeconf to the apache snippet when
+    it points to the nginx one although apache serves the customers
+  * Ubuntu 26.04/26.10 configs: nftables host firewall (incl. panel ports)
+    and proftpd PassivePorts 49152-49252
+  * New setting system.letsencryptacmeconf_nginx: separate acme.conf snippet
+    for nginx (distro configs, settings page, froxlor:validate-acme-webroot);
+    DBVERSION=202610220
+  * Service separation: cleanUp() also cleans system.nginxconf_vhost
+  * Let's Encrypt: AcmeSh::getCertificateFolder prefers the acme.sh folder
+    that holds fullchain.cer
+  * Ubuntu 26.04/26.10 configs: load proftpd mod_delay
+  * Service separation: reload command per webserver
+    (HttpConfigBase::getReloadCommand)
+  * New distro configs: Ubuntu 25.04 (plucky), 25.10 (questing),
+    26.10 (stonking), Debian 14 (forky); fcgid special case for forky
+  * New distro config: Ubuntu 26.04 (resolute) with Dovecot 2.4
+  * API: Domains.update handles NULL specialsettings
+  * Packaging: Depends list real installable php packages; dropped the
+    conffile for lib/userdata.inc.php, which the package does not ship
+  * Service separation: nginx only generates vhosts on nginx-owned ports;
+    tests for nginx vhost generation
+
+  [ 2026-10-21: packaging and first service separation fixes ]
+  * Native Debian package installing to /usr/share/froxlor, cron in
+    /etc/cron.d/froxlor, database update chain run on package upgrade
+  * prerm/postrm handle the upgrade argument
+  * postinst: cron job calls bin/froxlor-cli froxlor:cron, existing cron
+    entries are updated on upgrade
+  * Service separation: vhost configs are generated per webserver (nginx
+    uses new setting system.nginxconf_vhost); null-safe when that setting
+    is unset; cleanUp() runs once instead of per webserver
+
+  [ 2026-04-20 - 2026-10-21: service separation, upstream Froxlor 2.3.16 ]
+  * Fork: Service Separation feature (merged 2026-06-18): panel on its own
+    webserver/ports (ServicePorts class, settings enable_service_ports,
+    panel_webserver, panel_http_port, panel_https_port,
+    webserver_serveradmin), "Panel Server" service in all distro configs,
+    translations for all languages
+  * 2026-10-21: merge upstream Froxlor v2 branch (2.3.16, upstream Froxlor's
+    changes); VERSION=2.3.16-dev, DBVERSION=202608210
+
+ -- Nico Stöckigt <nico@nstoeckigt.de>  Thu, 22 Oct 2026 00:00:00 +0000

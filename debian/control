@@ -3,20 +3,27 @@ Version: 2.3.19-dev
 Section: web
 Priority: optional
 Architecture: all
-Maintainer: Froxlor Team <info@froxlor.org>
-Depends: php-cli, php-common, php-bcmath, php-curl, php-gd, php-gmp, php-mbstring, php-mysql, php-xml, php-zip, apache2 | nginx, mysql-server | mariadb-server, wget
+Maintainer: Nico Stöckigt <nico@nstoeckigt.de>
+Depends: php-cli, php-common, php-bcmath, php-curl, php-gd, php-gmp, php-mbstring, php-mysql, php-xml, php-zip, apache2 | nginx, default-mysql-server | mariadb-server, wget
 Recommends: cron, logrotate
-Description: Froxlor - PHP-based hosting control panel
+Description: Froxlor hosting control panel (unofficial nstoeckigt fork build)
+ This is an UNOFFICIAL build of the fork https://github.com/nstoeckigt/froxlor,
+ based on upstream Froxlor (https://froxlor.org/). It contains changes
+ (e.g. service separation) that are not part of upstream Froxlor.
+ The Froxlor Team is not responsible for this package and does not support
+ it. Please report problems to the fork's issue tracker
+ (https://github.com/nstoeckigt/froxlor/issues), not to upstream.
+ .
  Froxlor is a server administration software for your needs. Developed by
  experienced server administrators, this panel simplifies the effort of
  managing your hosting panel.
  .
  This package provides the Froxlor panel files under /usr/share/froxlor.
- On first installation, run the web-based installer or copy
- lib/userdata.inc.php.dist to lib/userdata.inc.php and configure your
- database credentials, then call admin_updates.php to initialize the schema.
+ On first installation, run the web-based installer (it writes
+ lib/userdata.inc.php and creates the database schema) or the CLI
+ installer "bin/froxlor-cli froxlor:install".
  .
  On upgrade, the database update chain is executed automatically via
- admin_updates.php (CLI). Make sure your MySQL/MariaDB server is running
- and reachable before upgrading.
-Homepage: https://froxlor.org/
+ "bin/froxlor-cli froxlor:update --database --yes-to-all". Make sure your
+ MySQL/MariaDB server is running and reachable before upgrading.
+Homepage: https://github.com/nstoeckigt/froxlor

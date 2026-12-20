@@ -6,6 +6,9 @@ USERDATA="$FROXLOR_DIR/lib/userdata.inc.php"
 
 case "$1" in
     configure)
+        echo "Hinweis: Inoffizieller Fork-Build (nstoeckigt/froxlor), nicht vom Froxlor Team -"
+        echo "  Probleme bitte an https://github.com/nstoeckigt/froxlor/issues melden, nicht an das Froxlor Team."
+
         # Wenn userdata.inc.php existiert -> Update-Szenario
         if [ -f "$USERDATA" ]; then
             echo "Froxlor-Update erkannt: führe Datenbank-Update-Chain aus..."
@@ -20,11 +23,11 @@ case "$1" in
             echo "Froxlor 2.3.19-dev neu installiert unter $FROXLOR_DIR"
             echo ""
             echo "Nächste Schritte:"
-            echo "  1. Konfigurieren Sie lib/userdata.inc.php mit Ihren Datenbank-Zugangsdaten"
-            echo "  2. Rufen Sie den Web-Installer auf (install/) oder führen Sie aus:"
-            echo "     php $FROXLOR_DIR/admin_updates.php"
-            echo "  3. Richten Sie einen Webserver-VHost auf $FROXLOR_DIR ein"
-            echo "  4. Richten Sie einen Cronjob ein:"
+            echo "  1. Richten Sie einen Webserver-VHost auf $FROXLOR_DIR ein"
+            echo "  2. Rufen Sie den Web-Installer im Browser auf (legt lib/userdata.inc.php"
+            echo "     und das Datenbank-Schema an) oder installieren Sie per CLI:"
+            echo "     php $FROXLOR_DIR/bin/froxlor-cli froxlor:install"
+            echo "  3. Der Cronjob wird in /etc/cron.d/froxlor angelegt:"
             echo "     * * * * * root /usr/bin/php $FROXLOR_DIR/bin/froxlor-cli froxlor:cron 'tasks' -q"
         fi
 

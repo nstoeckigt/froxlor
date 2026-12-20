@@ -93,15 +93,39 @@ class Nginx extends HttpConfigBase
 			return $filename;
 		}
 
-		$vhost_config_dir = Settings::Get('system.apacheconf_vhost');
-		if (\Froxlor\System\ServicePorts::isEnabled() && \Froxlor\System\ServicePorts::getPanelWebserver() !== \Froxlor\System\ServicePorts::getCustomerWebserver()) {
+		return FileDir::makeCorrectFile($this->getNginxVhostConfigDir() . '/' . $filename);
+	}
+
+	/**
+	 * The vhost directory (or file) nginx writes its generated configs to. With service
+	 * separation and different panel/customer webservers nginx has its own directory
+	 * (system.nginxconf_vhost), otherwise it shares system.apacheconf_vhost.
+	 */
+	protected function getNginxVhostConfigDir(): string
+	{
+		$vhost_config_dir = (string) Settings::Get('system.apacheconf_vhost');
+		if (ServicePorts::isEnabled() && ServicePorts::getPanelWebserver() !== ServicePorts::getCustomerWebserver()) {
 			$nginx_dir = Settings::Get('system.nginxconf_vhost');
 			if (!empty($nginx_dir)) {
-				$vhost_config_dir = $nginx_dir;
+				$vhost_config_dir = (string) $nginx_dir;
 			}
 		}
+		return $vhost_config_dir;
+	}
 
-		return FileDir::makeCorrectFile($vhost_config_dir . '/' . $filename);
+	/**
+	 * Global nginx files (log format, default error handler) belong into nginx's own vhost
+	 * directory, otherwise with service separation they would land in (and overwrite files
+	 * of) apache's directory and break the apache reload.
+	 */
+	protected function getCustomVhostFilename(string $name)
+	{
+		$vhost_config_dir = $this->getNginxVhostConfigDir();
+		$vhosts_folder = FileDir::makeCorrectDir(dirname($vhost_config_dir));
+		if (is_dir($vhost_config_dir)) {
+			$vhosts_folder = FileDir::makeCorrectDir($vhost_config_dir);
+		}
+		return FileDir::makeCorrectFile($vhosts_folder . '/' . $name);
 	}
 
 	public function createFileDirOptions()
@@ -132,13 +156,7 @@ class Nginx extends HttpConfigBase
 			}
 
 			// Use nginx vhost directory when service separation is active
-			$vhost_config_dir = Settings::Get('system.apacheconf_vhost');
-			if (\Froxlor\System\ServicePorts::isEnabled() && \Froxlor\System\ServicePorts::getPanelWebserver() !== \Froxlor\System\ServicePorts::getCustomerWebserver()) {
-				$nginx_dir = Settings::Get('system.nginxconf_vhost');
-				if (!empty($nginx_dir)) {
-					$vhost_config_dir = $nginx_dir;
-				}
-			}
+			$vhost_config_dir = $this->getNginxVhostConfigDir();
 			$vhost_filename = FileDir::makeCorrectFile($vhost_config_dir . '/10_froxlor_ipandport_' . trim(str_replace(':', '.', $row_ipsandports['ip']), '.') . '.' . $row_ipsandports['port'] . '.conf');
 
 			if (!isset($this->nginx_data[$vhost_filename])) {
@@ -385,14 +403,7 @@ class Nginx extends HttpConfigBase
 	private function createLogformatEntry()
 	{
 		if (Settings::Get('system.logfiles_format') != '') {
-			$vhosts_folder = '';
-			if (is_dir(Settings::Get('system.apacheconf_vhost'))) {
-				$vhosts_folder = FileDir::makeCorrectDir(Settings::Get('system.apacheconf_vhost'));
-			} else {
-				$vhosts_folder = FileDir::makeCorrectDir(dirname(Settings::Get('system.apacheconf_vhost')));
-			}
-
-			$vhosts_filename = FileDir::makeCorrectFile($vhosts_folder . '/02_froxlor_logfiles_format.conf');
+			$vhosts_filename = $this->getCustomVhostFilename('02_froxlor_logfiles_format.conf');
 
 			if (!isset($this->nginx_data[$vhosts_filename])) {
 				$this->nginx_data[$vhosts_filename] = '';
@@ -504,9 +515,10 @@ class Nginx extends HttpConfigBase
 	protected function createNginxHosts()
 	{
 		$domains = WebserverBase::getVhostsToCreate('nginx');
+		$vhost_config_dir = $this->getNginxVhostConfigDir();
 		foreach ($domains as $domain) {
-			if (is_dir(Settings::Get('system.apacheconf_vhost'))) {
-				FileDir::safe_exec('mkdir -p ' . escapeshellarg(FileDir::makeCorrectDir(Settings::Get('system.apacheconf_vhost'))));
+			if (is_dir($vhost_config_dir)) {
+				FileDir::safe_exec('mkdir -p ' . escapeshellarg(FileDir::makeCorrectDir($vhost_config_dir)));
 			}
 
 			$vhost_filename = $this->getVhostFilename($domain);
@@ -515,7 +527,7 @@ class Nginx extends HttpConfigBase
 				$this->nginx_data[$vhost_filename] = '';
 			}
 
-			if ((empty($this->nginx_data[$vhost_filename]) && !is_dir(Settings::Get('system.apacheconf_vhost'))) || is_dir(Settings::Get('system.apacheconf_vhost'))) {
+			if ((empty($this->nginx_data[$vhost_filename]) && !is_dir($vhost_config_dir)) || is_dir($vhost_config_dir)) {
 				$domain['nonexistinguri'] = '/' . md5(uniqid(microtime(), 1)) . '.htm';
 
 				// Create non-ssl host
@@ -944,7 +956,9 @@ class Nginx extends HttpConfigBase
 			return;
 		}
 		$checked = true;
-		$acmeconf = (string)@file_get_contents((string)Settings::Get('system.letsencryptacmeconf'));
+		// nginx includes its own snippet (system.letsencryptacmeconf_nginx), not apache's
+		$acmeconf_file = (string)Settings::Get('system.letsencryptacmeconf_nginx');
+		$acmeconf = (string)@file_get_contents($acmeconf_file);
 		if (strpos($acmeconf, 'disable_symlinks') !== false) {
 			return;
 		}
@@ -955,7 +969,7 @@ class Nginx extends HttpConfigBase
 				$link = @lstat($check_path);
 				$target = @stat($check_path);
 				if ($link !== false && $target !== false && $link['uid'] != $target['uid']) {
-					FroxlorLogger::getInstanceOf()->logAction(FroxlorLogger::CRON_ACTION, LOG_WARNING, 'nginx: the ACME challenge path uses the symlink "' . $check_path . '" which belongs to another user than its target, challenges will be denied. Please add "disable_symlinks off;" to the location in "' . Settings::Get('system.letsencryptacmeconf') . '"');
+					FroxlorLogger::getInstanceOf()->logAction(FroxlorLogger::CRON_ACTION, LOG_WARNING, 'nginx: the ACME challenge path uses the symlink "' . $check_path . '" which belongs to another user than its target, challenges will be denied. Please add "disable_symlinks off;" to the location in "' . $acmeconf_file . '"');
 				}
 			}
 		}
@@ -1464,13 +1478,7 @@ class Nginx extends HttpConfigBase
 	public function writeConfigs(string $webserver_type = '')
 	{
 		// Use nginx vhost directory when service separation is active
-		$vhost_config_dir = Settings::Get('system.apacheconf_vhost');
-		if (\Froxlor\System\ServicePorts::isEnabled() && \Froxlor\System\ServicePorts::getPanelWebserver() !== \Froxlor\System\ServicePorts::getCustomerWebserver()) {
-			$nginx_dir = Settings::Get('system.nginxconf_vhost');
-			if (!empty($nginx_dir)) {
-				$vhost_config_dir = $nginx_dir;
-			}
-		}
+		$vhost_config_dir = $this->getNginxVhostConfigDir();
 
 		// If no valid directory, nothing to write for nginx
 		if (empty($vhost_config_dir)) {

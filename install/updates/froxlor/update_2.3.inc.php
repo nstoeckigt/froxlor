@@ -293,14 +293,25 @@ if (Froxlor::isFroxlorVersion('2.3.7-dev')) {
 }
 
 /*
- * fork-specific: installs of 2.3.16-dev (db 202610220) already carry the fork
- * settings but none of upstream's steps after 202608210; put them back onto
- * the upstream line so that 2.3.17 - 2.3.19 run, the fork steps follow below
+ * fork-specific: installs of the previous fork package sit on db 202610220,
+ * either as 2.3.16-dev (updated installs) or as 2.3.16 (fresh installs from
+ * the fork's froxlor.sql.php whose first update never ran). They already carry
+ * the fork settings but none of upstream's steps after 202608210; put them
+ * back onto the upstream line so that 2.3.17 - 2.3.19 run, the fork steps
+ * follow below (idempotent via Settings::AddNew).
+ * The first 2.3.19-dev package lacked the 2.3.16 case: such installs ran the
+ * version steps up to 2.3.19-dev but stayed on db 202610220, so only their
+ * database steps are replayed from 202608210 on.
  */
-if (Froxlor::isFroxlorVersion('2.3.16-dev') && Froxlor::isDatabaseVersion('202610220')) {
-	Update::showUpdateStep("Moving 2.3.16-dev back onto the upstream update line", false);
-	Froxlor::updateToVersion('2.3.16');
-	Froxlor::updateToDbVersion('202608210');
+if (Froxlor::isDatabaseVersion('202610220')) {
+	if (Froxlor::isFroxlorVersion('2.3.16-dev') || Froxlor::isFroxlorVersion('2.3.16')) {
+		Update::showUpdateStep("Moving 2.3.16(-dev) / 202610220 back onto the upstream update line", false);
+		Froxlor::updateToVersion('2.3.16');
+		Froxlor::updateToDbVersion('202608210');
+	} elseif (Froxlor::isFroxlorVersion('2.3.19-dev')) {
+		Update::showUpdateStep("Replaying database steps of 2.3.17 - 2.3.19 for 2.3.19-dev / 202610220", false);
+		Froxlor::updateToDbVersion('202608210');
+	}
 }
 
 if (Froxlor::isFroxlorVersion('2.3.16')) {
