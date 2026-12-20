@@ -1,0 +1,11 @@
+{
+    "preset": "laravel",
+    "rules": {
+        "header_comment": {
+            "header": "SPDX-FileCopyrightText: 2026 Nico Stöckigt <nico@nstoeckigt.de>\nSPDX-License-Identifier: LGPL-3.0-or-later WITH LicenseRef-froxlor-Extension-Package-Exception\n\nThis file is part of nstoeckigt/froxlor-privacy, an unofficial extension package for\nfroxlor maintained in the fork https://github.com/nstoeckigt/froxlor (not by the froxlor Team).\n\nThis library is free software: you can redistribute it and/or modify\nit under the terms of the GNU Lesser General Public License as\npublished by the Free Software Foundation, either version 3 of the\nLicense, or (at your option) any later version, with the froxlor\nExtension Package Exception (see LICENSE-EXCEPTION).\n\nThis library is distributed in the hope that it will be useful, but\nWITHOUT ANY WARRANTY; without even the implied warranty of\nMERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU\nLesser General Public License for more details.\n\nYou should have received a copy of the GNU Lesser General Public\nLicense along with this library. If not, see\n<https://www.gnu.org/licenses/>.",
+            "comment_type": "comment",
+            "location": "after_open",
+            "separate": "both"
+        }
+    }
+}

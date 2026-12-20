@@ -17,6 +17,19 @@ Newest first.
 
 ## 2026-12-20
 
+- Privacy: new fork extension package `nstoeckigt/froxlor-privacy` (`packages/nstoeckigt/privacy`).
+  Gravatar avatars are off for every user by default; the navbar shows the initials and the
+  browser requests nothing from gravatar.com. Every user (administrators and customers) can
+  switch Gravatar on for themselves on the new page "Avatar & privacy" in the user menu
+  (`/profile/avatar`) after confirming a privacy notice (English and German: IP address, browser
+  data and the MD5 hash of the e-mail address go to Automattic Inc., USA; voluntary, revocable at
+  any time), and switch it off again on the same page. Consent and revocation are written to the
+  audit log; revoking deletes the stored consent.
+- Privacy: as froxlor/core has no setting or public hook for the avatar source, the package
+  removes gravatar.com avatar URLs from the panel's HTML and Livewire responses (middleware in
+  the `web` group) unless the viewing user opted in and the URL is the viewer's own avatar. No
+  froxlor class or view is patched or overridden; public extension API only. The upstream
+  request in `docs/fork-v3-porting.md` now asks for a configurable / opt-in avatar source.
 - Service separation: new fork extension package `nstoeckigt/froxlor-panel-proxy`
   (`packages/nstoeckigt/panel-proxy`, node role "Panel reverse proxy"). It serves the froxlor
   v3 panel through its own nginx or Apache instance (own systemd unit and config file) on its

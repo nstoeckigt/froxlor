@@ -172,7 +172,7 @@ upstream too).
 | Error reports | [verified] `froxlor/core` `src/Support/ErrorReports.php:109-121` (`@internal`): `send()` POSTs only if DB setting `errors.report_url` starts with `https://`; default `''` and `errors.allow_report_admin/_customer` default `false` (`database/migrations/2026_10_23_000002_create_error_reports_table.php:38-40`); send button gated the same way (`Http/Controllers/Api/ErrorReportController.php:48`, `Resources/System/SystemResource.php:218`). Recording (local DB only) in `Providers/FroxlorCoreServiceProvider.php:302`. **No env/config key.** The setting labels say "to the froxlor team". | [done] documented in `.env.example` (`# fork:` block). Keep `errors.report_url` empty; if ever enabled, point it to a fork endpoint, never upstream. |
 | Version check | [verified] `froxlor/core` `src/Services/Support/VersionCheck.php:33-45` (`@internal`): hard-coded `const UPDATE_URI = 'https://version.froxlor.org/froxlor/api/v3/'`, `GET <uri><release>/testing` with User-Agent `Froxlor/<release>` (`Support/FroxlorVersion.php:76-79`, `@internal`, release = Composer version of `froxlor/framework`). **No caller** of `checkVersion()` in any package; event `Events/System/FroxlorUpdateFound.php` is never dispatched and is not `#[PublicApi]` (not in `docs/extension-package-api.md`). No env/config key, no public binding/listener point. | [done] The fork's app shell answers every Laravel HTTP client request to `version.froxlor.org` locally (`app/Providers/ForkServiceProvider.php` registers `Http::globalMiddleware()` with `app/Fork/VersionCheckInterceptor.php`, which returns a fulfilled Guzzle promise in upstream's JSON format), so nothing reaches upstream's version server even once `VersionCheck` gets a caller; no upstream package patched, no `@internal` API used at runtime. `FORK_VERSION_CHECK=off` (default) answers "up to date" with a pointer to the fork's GitHub releases; `FORK_VERSION_CHECK=github` compares with the fork's GitHub releases (generic User-Agent, 3 s timeout). Limitation: only requests through Laravel's `Http` facade are covered; check on each upstream merge (plan step 7). The upstream request below is no longer needed. |
 | Package manager / marketplace | [verified] `froxlor/packages` `config/packages.php:27-37`: env `FROXLOR_PACKAGES_REPOSITORY`, `_TOKEN`, `_DIRECTORY`, `_MARKETPLACE`, `_WEBSITE`, `_SUBMIT`, defaults packages.froxlor.org. Calls: `Services/PackageService.php:1325-1335` (GET `<repository>/packages.json`), `Support/MarketplaceIndex.php:100-111` (GET marketplace JSON; empty env value → local `marketplace.json`), `Support/MarketplaceCredentials.php:100-103` (token check), all with User-Agent `Froxlor/<release>`; Composer itself fetches from the repository. `PackageService.php:76-82,1542`: "reset to default repository" always re-adds hard-coded `https://packages.froxlor.org`. | [done] stays upstream (needed for froxlor packages), documented in `.env.example` as upstream's servers. Fork packages via own Composer repository or VCS entry [assumption]. |
-| Gravatar avatars | [verified] `froxlor/core` `src/Models/User.php:176-178`: avatar URL `https://www.gravatar.com/avatar/<md5(email)>`, loaded by the browser in `froxlor/ui` `resources/views/navigations/navbar.blade.php:90-91`. Third party (not upstream), not configurable. | documented; leaks an e-mail hash to Gravatar on every page view. Upstream request below. |
+| Gravatar avatars | [verified] `froxlor/core` `src/Models/User.php:176-178`: avatar URL `https://www.gravatar.com/avatar/<md5(email)>?d=identicon&s=64`, loaded by the browser in `froxlor/ui` `resources/views/navigations/navbar.blade.php:90-93` (only use; an empty URL shows the initials fallback). Third party (Automattic Inc., USA), not configurable, no public hook; the profile form (`Resources/Profile/Schemas/ProfileForm.php`) has no extension point and users have no per-user settings store. | [done] fork extension package `nstoeckigt/froxlor-privacy` (`packages/nstoeckigt/privacy`), public API only: Gravatar **off by default** for every user; each user opts in for themselves on "Avatar & privacy" in the user menu (`UserDropdownLink`, own route `/profile/avatar`, own table `nstoeckigt_privacy_preferences`) after a privacy notice (en/de) with consent checkbox, revocable there at any time; audit log entries. Middleware `StripGravatarUrls` in the `web` group removes gravatar.com avatar URLs from HTML/JSON responses (pages and Livewire updates) unless the viewer opted in and it is the viewer's own avatar. Gaps: `User::avatar()` itself still returns the gravatar URL (anything reading it outside the `web` responses is not covered); disabling the package restores upstream's default; German texts show only once core ships `de`. No CSP: `img-src` is allow-list only, so blocking just gravatar.com would mean listing every other image source of the panel and its packages (risk of breaking images); the response filter already prevents the request. Upstream request below ("configurable / opt-in"). |
 | Links to upstream community/docs | [verified] `core/resources/views/init/index.blade.php:96,100` (docs.froxlor.org, discord.froxlor.org, setup page), settings `panel.docs_admin_url` / `panel.docs_user_url` default docs.froxlor.org (`database/migrations/2026_10_24_000000_add_listing_and_docs_settings.php:37-38`, empty = no link). Plain links, no background requests. | acceptable (upstream docs are still the right docs); adjust the two settings per installation if wanted. |
 
 ### 5. Let's Encrypt
@@ -193,6 +193,7 @@ upstream too).
 | 7 | Watch upstream API changes (`docs/extension-package-api.md`, `#[PublicApi]`, `PlatformResolver`, version check, bare-metal installer) on each upstream merge | S | ongoing |
 | 8 | Outbound connections: verify per mechanism, document fork-safe settings in `.env.example` (section 4) | S | done |
 | 9 | Distro codenames (forky, stonking): file the upstream request below, then add them once there is a public extension point or upstream adds them | S | blocked on upstream |
+| 10 | Gravatar opt-in (off by default, privacy notice, per user) as extension package `nstoeckigt/froxlor-privacy`, section 4; file the upstream request "configurable / opt-in" below | S | done (package); upstream request open |
 
 ## Gaps in the public API
 
@@ -283,15 +284,24 @@ only once upstream accepts issues for v3 / `main`, and only with the maintainer'
 >
 > Thanks for considering!
 
-### Gravatar avatars: opt-out
+### Gravatar avatars: configurable source / opt-in
 
-> **Title:** v3: setting to disable Gravatar avatars
+> **Title:** v3: make the avatar source configurable (Gravatar opt-in)
 >
 > Hi froxlor Team,
 >
 > `User::avatar()` (`froxlor/core`) always points to `www.gravatar.com` with the MD5 of the
-> user's e-mail address, so each panel page view sends that hash to a third party. Could
-> there be a setting (or config key) to turn this off and use the initials fallback the
-> navbar already has? That would make GDPR-sensitive installations easier.
+> user's e-mail address, and the navbar loads it on every page view. That sends the user's IP
+> address, browser data and a (often reversible) e-mail hash to a third party in the USA,
+> which needs consent in GDPR-sensitive installations. Could the avatar source become
+> configurable, for example:
+>
+> - a setting for the default (`none` = initials fallback the navbar already has, `gravatar`),
+> - an optional per-user opt-in (a field on the profile, or a public extension point for
+>   profile sections / per-user preferences), and
+> - a public hook (e.g. a resolver registry `Avatars::register()`) so packages can provide
+>   local avatars?
+>
+> With "none" as default no external request would be made until a user agrees.
 >
 > Thank you!

@@ -44,7 +44,8 @@
         "froxlor/framework": "*",
         "laravel/framework": "^13.0",
         "laravel/tinker": "^3.0",
-        "nstoeckigt/froxlor-panel-proxy": "*"
+        "nstoeckigt/froxlor-panel-proxy": "*",
+        "nstoeckigt/froxlor-privacy": "*"
     },
     "require-dev": {
         "fakerphp/faker": "^1.23",

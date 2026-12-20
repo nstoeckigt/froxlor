@@ -1,0 +1,50 @@
+{
+    "$schema": "https://getcomposer.org/schema.json",
+    "name": "nstoeckigt/froxlor-privacy",
+    "type": "library",
+    "description": "Unofficial froxlor v3 extension package (fork nstoeckigt/froxlor): Gravatar avatars only after each user's own opt-in, with a privacy notice; otherwise nothing is requested from gravatar.com.",
+    "keywords": [
+        "froxlor",
+        "package",
+        "privacy",
+        "gravatar"
+    ],
+    "homepage": "https://github.com/nstoeckigt/froxlor/tree/v3/packages/nstoeckigt/privacy",
+    "license": "LGPL-3.0-or-later",
+    "authors": [
+        {
+            "name": "Nico Stöckigt",
+            "email": "nico@nstoeckigt.de",
+            "role": "Fork maintainer"
+        }
+    ],
+    "support": {
+        "issues": "https://github.com/nstoeckigt/froxlor/issues",
+        "source": "https://github.com/nstoeckigt/froxlor/tree/v3/packages/nstoeckigt/privacy"
+    },
+    "require": {
+        "php": "^8.5",
+        "froxlor/core": "*",
+        "froxlor/ui": "*"
+    },
+    "autoload": {
+        "psr-4": {
+            "Nstoeckigt\\Privacy\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Nstoeckigt\\Privacy\\Tests\\": "tests/"
+        }
+    },
+    "extra": {
+        "froxlor": {
+            "type": "package"
+        },
+        "laravel": {
+            "providers": [
+                "Nstoeckigt\\Privacy\\Providers\\PrivacyServiceProvider"
+            ]
+        }
+    }
+}
