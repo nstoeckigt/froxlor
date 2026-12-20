@@ -317,6 +317,7 @@ class EmailSender extends ApiCommand implements ResourceEntity
 		if (!empty($result['popaccountid'])) {
 			// get needed customer info
 			$customer = $this->getCustomerData();
+			$this->checkRecordOwner($customer, $result);
 
 			$sel_stmt = Database::prepare("
 				SELECT s.id
@@ -346,10 +347,15 @@ class EmailSender extends ApiCommand implements ResourceEntity
 	private static function validateLocalDomainOwnership(string $domain): void
 	{
 		// check whether the used domain belongs to the customer if it's a domain on this system
-		$sel_stmt = Database::prepare("SELECT customerid FROM `" . TABLE_PANEL_DOMAINS . "` WHERE `domain` = :domain");
-		$domain_result = Database::pexecute_first($sel_stmt, ['domain' => $domain]);
+		// (every entry with that name has to be owned by the customer)
+		$sel_stmt = Database::prepare("SELECT customerid FROM `" . TABLE_PANEL_DOMAINS . "` WHERE `domain` = :domain ORDER BY `customerid` = :customerid ASC");
+		$domain_result = Database::pexecute_first($sel_stmt, ['domain' => $domain, 'customerid' => CurrentUser::getField('customerid')]);
 		if ($domain_result && $domain_result['customerid'] != CurrentUser::getField('customerid')) {
 			// domain exists in our system but not owned by current user
+			Response::standardError('senderdomainnotowned', $domain, true);
+		}
+		elseif (!$domain_result && !in_array(\Froxlor\Domain\Domain::getLocalDomainOwner($domain), [null, (int)CurrentUser::getField('customerid')], true)) {
+			// not known itself but located below a domain of another customer
 			Response::standardError('senderdomainnotowned', $domain, true);
 		}
 		elseif (!$domain_result && Settings::Get('mail.allow_external_domains') != '1') {

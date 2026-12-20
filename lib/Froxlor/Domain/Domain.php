@@ -36,33 +36,22 @@ class Domain
 {
 
 	/**
-	 * return all ip addresses associated with given domain,
-	 * returns all ips if domain-id = 0 (froxlor.vhost)
+	 * returns all ip addresses known to froxlor - intentionally not only the ones assigned to
+	 * the given domain: this is used to check whether a domain points to this server before
+	 * requesting a Let's Encrypt certificate, and the acme-challenge alias is served by every
+	 * vhost, so pointing to any of the system's ips is enough for the validation to succeed
 	 *
-	 * @param int $domain_id
+	 * @param int $domain_id currently unused, see above
 	 * @return array
 	 * @throws \Exception
 	 */
 	public static function getIpsOfDomain(int $domain_id = 0): array
 	{
-		if ($domain_id > 0) {
-			$sel_stmt = Database::prepare("
-				SELECT i.ip FROM `" . TABLE_PANEL_IPSANDPORTS . "` `i`
-				LEFT JOIN `" . TABLE_DOMAINTOIP . "` `dip` ON dip.id_ipandports = i.id
-				AND dip.id_domain = :domainid
-				GROUP BY i.ip
-			");
-			$sel_param = [
-				'domainid' => $domain_id
-			];
-		} else {
-			// assuming froxlor.vhost (id = 0)
-			$sel_stmt = Database::prepare("
-				SELECT ip FROM `" . TABLE_PANEL_IPSANDPORTS . "`
-				GROUP BY ip
-			");
-			$sel_param = [];
-		}
+		$sel_stmt = Database::prepare("
+			SELECT ip FROM `" . TABLE_PANEL_IPSANDPORTS . "`
+			GROUP BY ip
+		");
+		$sel_param = [];
 		Database::pexecute($sel_stmt, $sel_param);
 		$result = [];
 		while ($ip = $sel_stmt->fetch(PDO::FETCH_ASSOC)) {
@@ -262,6 +251,35 @@ class Domain
 	}
 
 	/**
+	 * Check whether the ssl-certificate of the given domain can be edited manually.
+	 * This is the same boundary UI\Callbacks\Domain::canEditSSL() uses to show or hide
+	 * the ssl-editor, it has to hold for the API and the ssl-editor itself as well.
+	 *
+	 * @param array $domain domain-data, requires id, letsencrypt, email_only and deactivated
+	 *
+	 * @return void
+	 * @throws \Exception if the certificate of the domain cannot be edited
+	 */
+	public static function validateSslEditable(array $domain): void
+	{
+		if (Settings::Get('system.use_ssl') != '1') {
+			throw new \Exception("You cannot access this resource", 405);
+		}
+		if ((int)($domain['email_only'] ?? 0) != 0) {
+			throw new \Exception("There are no ssl-certificates for email only domains.", 406);
+		}
+		if ((int)($domain['letsencrypt'] ?? 0) != 0) {
+			throw new \Exception(lng('error.sslcertificateisletsencryptmanaged'), 406);
+		}
+		if ((int)($domain['deactivated'] ?? 0) != 0) {
+			throw new \Exception("SSL certificates of deactivated domains cannot be edited.", 406);
+		}
+		if (!self::domainHasSslIpPort((int)$domain['id'])) {
+			throw new \Exception("The domain has no ssl-enabled IP/port combination assigned.", 406);
+		}
+	}
+
+	/**
 	 * Check whether a given domain has an ssl-ip/port assigned
 	 *
 	 * @param int $domainid
@@ -310,6 +328,90 @@ class Domain
 			}
 		}
 		return false;
+	}
+
+	/**
+	 * check whether a domain-name is used by any other domain-entry than the given one;
+	 * tasks which act on the domain-name (e.g. removing certificates or dns-zones) must not be
+	 * triggered for the given entry in that case
+	 *
+	 * @param string $domainname
+	 * @param int $did domain-id
+	 *
+	 * @return bool
+	 * @throws \Exception
+	 */
+	public static function isDomainNameUsedElsewhere(string $domainname, int $did): bool
+	{
+		$result_stmt = Database::prepare("
+			SELECT `id` FROM `" . TABLE_PANEL_DOMAINS . "`
+			WHERE `domain` = :domain AND `id` <> :did
+			LIMIT 1
+		");
+		return (bool)Database::pexecute_first($result_stmt, [
+			'domain' => $domainname,
+			'did' => $did
+		]);
+	}
+
+	/**
+	 * Removes allowed-sender entries which must not exist (any longer): entries of
+	 * email-accounts which do not exist anymore (the address can be created again by
+	 * someone else) and entries for a domain on this system which does not belong to
+	 * the customer of the email-account. Has to be called whenever email-accounts are
+	 * removed or a domain is added to / moved to a customer.
+	 *
+	 * @return void
+	 * @throws \Exception
+	 */
+	public static function removeInvalidAllowedSenders()
+	{
+		$sel_stmt = Database::query("
+			SELECT `s`.`id`, `s`.`allowed_sender`, `u`.`customerid`
+			FROM `" . TABLE_MAIL_SENDER_ALIAS . "` `s`
+			LEFT JOIN `" . TABLE_MAIL_USERS . "` `u` ON `u`.`username` = `s`.`email`
+		");
+		$del_stmt = Database::prepare("DELETE FROM `" . TABLE_MAIL_SENDER_ALIAS . "` WHERE `id` = :id");
+		$owners = [];
+		while ($row = $sel_stmt->fetch(PDO::FETCH_ASSOC)) {
+			$remove = is_null($row['customerid']);
+			if (!$remove) {
+				$domain = substr($row['allowed_sender'], strrpos($row['allowed_sender'], '@') + 1);
+				if (!array_key_exists($domain, $owners)) {
+					$owners[$domain] = self::getLocalDomainOwner($domain);
+				}
+				$remove = !is_null($owners[$domain]) && $owners[$domain] != (int)$row['customerid'];
+			}
+			if ($remove) {
+				Database::pexecute($del_stmt, ['id' => $row['id']]);
+			}
+		}
+	}
+
+	/**
+	 * Returns the id of the customer who owns the given domain-name on this system.
+	 * If the name itself is not known, the closest known domain above it decides
+	 * (sub.example.com belongs to the owner of example.com).
+	 *
+	 * @param string $domain
+	 *
+	 * @return int|null customerid or null if neither the domain nor a domain above it is known
+	 * @throws \Exception
+	 */
+	public static function getLocalDomainOwner(string $domain): ?int
+	{
+		$sel_stmt = Database::prepare("
+			SELECT `customerid` FROM `" . TABLE_PANEL_DOMAINS . "` WHERE `domain` = :domain
+		");
+		$domain = strtolower(trim($domain, '.'));
+		while (strpos($domain, '.') !== false) {
+			$result = Database::pexecute_first($sel_stmt, ['domain' => $domain]);
+			if ($result) {
+				return (int)$result['customerid'];
+			}
+			$domain = substr($domain, strpos($domain, '.') + 1);
+		}
+		return null;
 	}
 
 	/**

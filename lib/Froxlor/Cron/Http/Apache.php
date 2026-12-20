@@ -793,7 +793,7 @@ class Apache extends HttpConfigBase
 
 				if ($domain['hsts'] >= 0) {
 					$vhost_content .= '  <IfModule mod_headers.c>' . "\n";
-					$vhost_content .= '    Header always set Strict-Transport-Security "max-age=' . $domain['hsts'];
+					$vhost_content .= '    Header always set Strict-Transport-Security "max-age=' . (int)$domain['hsts'];
 					if ($domain['hsts_sub'] == 1) {
 						$vhost_content .= '; includeSubDomains';
 					}
@@ -1213,6 +1213,27 @@ class Apache extends HttpConfigBase
 	}
 
 	/**
+	 * Returns the value for the ErrorDocument directive of a customers directory-option. The
+	 * stored value is validated again as it might have been saved before the validation in
+	 * DirOptions got stricter.
+	 *
+	 * @param string $value string in double-quotes, URL or path
+	 *
+	 * @return string|null null if the value must not be written to the configuration
+	 */
+	private static function getErrorDocumentValue(string $value): ?string
+	{
+		if (substr($value, 0, 1) == '"') {
+			return Validate::isErrorDocumentString($value) ? $value : null;
+		}
+		// spaces are already escaped by makeCorrectFile()
+		if (!Validate::isWebserverConfigSafe(str_replace('\\ ', '', $value))) {
+			return null;
+		}
+		return Validate::validateUrl($value) ? $value : '"' . FileDir::makeCorrectFile($value) . '"';
+	}
+
+	/**
 	 * We compose the diroption entries for the paths
 	 */
 	public function createFileDirOptions()
@@ -1306,11 +1327,10 @@ class Apache extends HttpConfigBase
 				];
 				foreach ($statusCodes as $statusCode) {
 					if (isset($row_diroptions['error' . $statusCode . 'path']) && $row_diroptions['error' . $statusCode . 'path'] != '') {
-						$defhandler = $row_diroptions['error' . $statusCode . 'path'];
-						if (!Validate::validateUrl($defhandler)) {
-							if (substr($defhandler, 0, 1) != '"' && substr($defhandler, -1, 1) != '"') {
-								$defhandler = '"' . FileDir::makeCorrectFile($defhandler) . '"';
-							}
+						$defhandler = self::getErrorDocumentValue($row_diroptions['error' . $statusCode . 'path']);
+						if ($defhandler === null) {
+							FroxlorLogger::getInstanceOf()->logAction(FroxlorLogger::CRON_ACTION, LOG_ERR, 'apache::createFileDirOptions: skipping unsafe ErrorDocument ' . $statusCode . ' for "' . $row_diroptions['path'] . '"');
+							continue;
 						}
 						$this->diroptions_data[$diroptions_filename] .= '  ErrorDocument ' . $statusCode . ' ' . $defhandler . "\n";
 					}
@@ -1348,10 +1368,19 @@ class Apache extends HttpConfigBase
 						// symlink to {$givenpath}/cgi-bin
 						// NOTE: symlinks are FILES, so do not append a / here
 						$perlsymlink = FileDir::makeCorrectFile($row_diroptions['path'] . '/cgi-bin');
-						if (!file_exists($perlsymlink)) {
-							FileDir::safe_exec('ln -s ' . escapeshellarg($suexecpath) . ' ' . escapeshellarg($perlsymlink));
+						// the customer can swap any part of this path at any time, so the link is
+						// created with the rights of the customer: it belongs to the customer right
+						// away (no chown by name) and can only be placed where the customer could
+						// place it too
+						try {
+							FileDir::runAsUser((int)$row_diroptions['guid'], (int)$row_diroptions['guid'], function () use ($suexecpath, $perlsymlink) {
+								if (!file_exists($perlsymlink) && !is_link($perlsymlink)) {
+									@symlink($suexecpath, $perlsymlink);
+								}
+							});
+						} catch (Exception $e) {
+							FroxlorLogger::getInstanceOf()->logAction(FroxlorLogger::CRON_ACTION, LOG_WARNING, 'apache::createFileDirOptions: unable to create "' . $perlsymlink . '": ' . $e->getMessage());
 						}
-						FileDir::safe_exec('chown -h ' . escapeshellarg($row_diroptions['guid']) . ':' . escapeshellarg($row_diroptions['guid']) . ' ' . escapeshellarg($perlsymlink));
 					}
 				} else {
 					// if no perl-execution is enabled but the workaround is,
@@ -1361,9 +1390,15 @@ class Apache extends HttpConfigBase
 						$suexecpath = FileDir::makeCorrectDir(Settings::Get('perl.suexecpath') . '/' . $loginname . '/' . md5($row_diroptions['path']) . '/');
 						$perlsymlink = FileDir::makeCorrectFile($row_diroptions['path'] . '/cgi-bin');
 
-						// remove symlink
-						if (file_exists($perlsymlink)) {
-							FileDir::safe_exec('rm -f ' . escapeshellarg($perlsymlink));
+						// remove our symlink, with the rights of the customer (see above)
+						try {
+							FileDir::runAsUser((int)$row_diroptions['guid'], (int)$row_diroptions['guid'], function () use ($suexecpath, $perlsymlink) {
+								if (is_link($perlsymlink) && rtrim((string)readlink($perlsymlink), '/') == rtrim($suexecpath, '/')) {
+									@unlink($perlsymlink);
+								}
+							});
+						} catch (Exception $e) {
+							FroxlorLogger::getInstanceOf()->logAction(FroxlorLogger::CRON_ACTION, LOG_WARNING, 'apache::createFileDirOptions: unable to remove "' . $perlsymlink . '": ' . $e->getMessage());
 						}
 						// remove folder in suexec-path
 						if (file_exists($suexecpath)) {

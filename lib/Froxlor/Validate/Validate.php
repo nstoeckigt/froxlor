@@ -45,6 +45,9 @@ class Validate
 
 	const REGEX_DESC_TEXT = '/^[^\0\r\n<>]*$/';
 
+	// openssl cipher-strings, e.g. ECDHE-RSA-AES128-GCM-SHA256:!aNULL:@SECLEVEL=2
+	const REGEX_CIPHER_LIST = '/^[a-zA-Z0-9:!@+=,_.\- ]*$/D';
+
 	// like REGEX_DESC_TEXT but allows newlines, for textarea fields (callers normalize \r\n to \n first)
 	const REGEX_DESC_TEXT_MULTILINE = '/^[^\0\r<>]*$/';
 
@@ -198,6 +201,35 @@ class Validate
 	}
 
 	/**
+	 * Returns whether the given value (url or path) can be written to a webserver
+	 * configuration as a single, unquoted argument without changing the meaning of
+	 * the directive: no whitespace/control characters, no quotes, no variable-,
+	 * comment-, block- or statement-delimiters
+	 *
+	 * @param string $value
+	 *
+	 * @return bool
+	 */
+	public static function isWebserverConfigSafe(string $value): bool
+	{
+		return $value !== '' && preg_match('/[\s\x00-\x1F\x7F"\'`$;{}#\\\\]/', $value) !== 1;
+	}
+
+	/**
+	 * Returns whether the given value is a string (enclosed in double-quotes) which can be
+	 * used as ErrorDocument. Apache evaluates these strings as expression, '%{' starts a
+	 * variable or function there (e.g. %{file:/path}) and cannot be escaped.
+	 *
+	 * @param string $value including the enclosing double-quotes
+	 *
+	 * @return bool
+	 */
+	public static function isErrorDocumentString(string $value): bool
+	{
+		return preg_match('/^"[^\r\n\t\f\0"$\\\\]+"$/D', $value) === 1 && strpos($value, '%{') === false;
+	}
+
+	/**
 	 * Returns whether a URL is in a correct format or not
 	 *
 	 * @param string $url URL to be tested
@@ -315,6 +347,10 @@ class Validate
 	/**
 	 * Returns if an email-address is in correct format or not
 	 *
+	 * Quoted local-parts ("john doe"@example.com) and address-literals (john@[127.0.0.1])
+	 * are valid by RFC but not accepted, they allow characters which have a special meaning
+	 * in the configuration of the services the addresses are used for.
+	 *
 	 * @param string $email The email address to check
 	 *
 	 * @return mixed
@@ -322,6 +358,9 @@ class Validate
 	public static function validateEmail(string $email)
 	{
 		$email = strtolower($email);
+		if (preg_match('/["\\\\(),:;<>\\[\\]\\s\\x00-\\x1f\\x7f]/', $email)) {
+			return false;
+		}
 		// as of php-7.1
 		if (defined('FILTER_FLAG_EMAIL_UNICODE')) {
 			return filter_var($email, FILTER_VALIDATE_EMAIL, FILTER_FLAG_EMAIL_UNICODE);

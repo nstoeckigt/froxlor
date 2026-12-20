@@ -30,6 +30,7 @@ use Froxlor\Api\ApiCommand;
 use Froxlor\Api\ResourceEntity;
 use Froxlor\Cron\TaskId;
 use Froxlor\Database\Database;
+use Froxlor\Domain\Domain as DDomain;
 use Froxlor\FroxlorLogger;
 use Froxlor\Settings;
 use Froxlor\System\Cronjob;
@@ -82,6 +83,11 @@ class Certificates extends ApiCommand implements ResourceEntity
 		if ($domain['letsencrypt'] == '1') {
 			Response::standardError('sslcertificateisletsencryptmanaged', '', true);
 		}
+
+		// the ssl-editor is only offered if SSL is enabled, the domain has an ssl-enabled
+		// IP/port and is neither email-only nor deactivated (see UI\Callbacks\Domain::canEditSSL()),
+		// the API has to enforce the same boundary for every user
+		DDomain::validateSslEditable($domain);
 
 		// parameters
 		$ssl_cert_file = $this->getParam('ssl_cert_file');
@@ -256,6 +262,11 @@ class Certificates extends ApiCommand implements ResourceEntity
 			Response::standardError('sslcertificateisletsencryptmanaged', '', true);
 		}
 
+		// the ssl-editor is only offered if SSL is enabled, the domain has an ssl-enabled
+		// IP/port and is neither email-only nor deactivated (see UI\Callbacks\Domain::canEditSSL()),
+		// the API has to enforce the same boundary for every user
+		DDomain::validateSslEditable($domain);
+
 		// parameters
 		$ssl_cert_file = $this->getParam('ssl_cert_file');
 		$ssl_key_file = $this->getParam('ssl_key_file');
@@ -304,6 +315,9 @@ class Certificates extends ApiCommand implements ResourceEntity
 			$qry_params['adminid'] = $this->getUserDetail('adminid');
 		} elseif ($this->isAdmin() == false) {
 			// customer-area
+			if (Settings::IsInList('panel.customer_hide_options', 'domains')) {
+				throw new Exception("You cannot access this resource", 405);
+			}
 			$certs_stmt_query .= "d.customerid = :cid ";
 			$qry_params['cid'] = $this->getUserDetail('customerid');
 		} else {
@@ -421,6 +435,9 @@ class Certificates extends ApiCommand implements ResourceEntity
 			$qry_params['adminid'] = $this->getUserDetail('adminid');
 		} elseif ($this->isAdmin() == false) {
 			// customer-area
+			if (Settings::IsInList('panel.customer_hide_options', 'domains')) {
+				throw new Exception("You cannot access this resource", 405);
+			}
 			$certs_stmt_query .= "d.customerid = :cid ";
 			$qry_params['cid'] = $this->getUserDetail('customerid');
 		} else {

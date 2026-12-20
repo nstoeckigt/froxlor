@@ -34,6 +34,185 @@ use RecursiveCallbackFilterIterator;
 class FileDir
 {
 	/**
+	 * Runs the given callback with the effective user/group of a (customer-)user if we are root.
+	 * To be used whenever something has to be written into a directory the customer has
+	 * write-access to: whatever the customer places there (symlinks, swapped folders), it
+	 * cannot be used to get more access than the customer itself already has.
+	 *
+	 * @param int $uid
+	 * @param int $gid
+	 * @param callable $callback
+	 *
+	 * @return mixed result of the callback
+	 * @throws Exception
+	 */
+	public static function runAsUser(int $uid, int $gid, callable $callback)
+	{
+		$switch_user = function_exists('posix_geteuid') && posix_geteuid() === 0 && $uid > 0 && $gid > 0;
+		$switch_groups = false;
+		if ($switch_user) {
+			// also drop the supplementary groups of root if both users are known to the system
+			$user = posix_getpwuid($uid);
+			$root = posix_getpwuid(0);
+			$switch_groups = !empty($user['name']) && !empty($root['name']) && posix_initgroups($user['name'], $gid);
+			if (!posix_setegid($gid) || !posix_seteuid($uid)) {
+				posix_seteuid(0);
+				posix_setegid(0);
+				if ($switch_groups) {
+					posix_initgroups($root['name'], 0);
+				}
+				throw new Exception("Unable to switch to user " . $uid . ":" . $gid);
+			}
+		}
+		try {
+			return $callback();
+		} finally {
+			if ($switch_user) {
+				posix_seteuid(0);
+				posix_setegid(0);
+				if ($switch_groups) {
+					posix_initgroups($root['name'], 0);
+				}
+				clearstatcache(true);
+			}
+		}
+	}
+
+	/**
+	 * Copies a file into a directory the given (customer-)user has write-access to. The copy
+	 * is written with the rights of that user to a new temporary file which then replaces the
+	 * destination, so a symlink as destination gets replaced and is never followed.
+	 *
+	 * @param string $source file readable by the current user
+	 * @param string $destination
+	 * @param int $uid
+	 * @param int $gid
+	 *
+	 * @return bool
+	 */
+	public static function publishFile(string $source, string $destination, int $uid, int $gid): bool
+	{
+		$in = @fopen($source, 'rb');
+		if ($in === false) {
+			return false;
+		}
+		try {
+			return (bool)self::runAsUser($uid, $gid, function () use ($in, $destination) {
+				$tmpfile = dirname($destination) . '/.' . basename($destination) . '.' . bin2hex(random_bytes(8));
+				// x = O_EXCL, fails if anything (including a symlink) exists with that name
+				$out = @fopen($tmpfile, 'xb');
+				if ($out === false) {
+					return false;
+				}
+				$copied = stream_copy_to_stream($in, $out);
+				fclose($out);
+				// rename() replaces a symlink instead of following it
+				if ($copied === false || !@rename($tmpfile, $destination)) {
+					@unlink($tmpfile);
+					return false;
+				}
+				return true;
+			});
+		} catch (Exception $e) {
+			return false;
+		} finally {
+			fclose($in);
+		}
+	}
+
+	/**
+	 * Writes a file into a directory another (customer-)user has write-access to. The content
+	 * goes to a new temporary file which then replaces the destination, so nothing which is
+	 * (or gets) placed at the name of the destination is followed, see publishFile().
+	 * Neither owner nor mode are set by name afterwards: the file is created with the
+	 * rights of the given user and gets its mode on creation.
+	 *
+	 * @param string $filename
+	 * @param string $content
+	 * @param int $mode
+	 * @param int $uid owner of the file, 0 to write it as the current user
+	 * @param int $gid
+	 *
+	 * @return bool
+	 */
+	public static function writeFileAs(string $filename, string $content, int $mode, int $uid = 0, int $gid = 0): bool
+	{
+		try {
+			return (bool)self::runAsUser($uid, $gid, function () use ($filename, $content, $mode) {
+				$is_root = !function_exists('posix_geteuid') || posix_geteuid() === 0;
+				if ($is_root && ($mode & 0111) != 0) {
+					// needs a chmod() by name (see below), never do this privileged
+					return false;
+				}
+				$tmpfile = dirname($filename) . '/.' . basename($filename) . '.' . bin2hex(random_bytes(8));
+				$old_umask = umask(~$mode & 0777);
+				// x = O_EXCL, fails if anything (including a symlink) exists with that name
+				$out = @fopen($tmpfile, 'xb');
+				umask($old_umask);
+				if ($out === false) {
+					return false;
+				}
+				$written = fwrite($out, $content);
+				fclose($out);
+				// fopen() never sets the x-bits; we are not privileged here, so a link
+				// at that name only leads to what the user could chmod anyway
+				$mode_ok = ($mode & 0111) == 0 || @chmod($tmpfile, $mode);
+				// rename() replaces a symlink instead of following it
+				if ($written !== strlen($content) || !$mode_ok || !@rename($tmpfile, $filename)) {
+					@unlink($tmpfile);
+					return false;
+				}
+				return true;
+			});
+		} catch (Exception $e) {
+			return false;
+		}
+	}
+
+	/**
+	 * Copies all regular files of a directory (recursively) into a directory the given
+	 * (customer-)user has write-access to, see publishFile()
+	 *
+	 * @param string $sourcedir
+	 * @param string $destinationdir
+	 * @param int $uid
+	 * @param int $gid
+	 * @param int $modified_since only files changed at or after this timestamp
+	 * @param callable|null $filter gets the filename, return false to skip it
+	 *
+	 * @return void
+	 */
+	public static function publishDir(string $sourcedir, string $destinationdir, int $uid, int $gid, int $modified_since = 0, ?callable $filter = null): void
+	{
+		$sourcedir = rtrim($sourcedir, '/');
+		$destinationdir = rtrim($destinationdir, '/');
+		$entries = @scandir($sourcedir);
+		if ($entries === false) {
+			return;
+		}
+		try {
+			self::runAsUser($uid, $gid, function () use ($destinationdir) {
+				if (!is_dir($destinationdir)) {
+					@mkdir($destinationdir, 0755, true);
+				}
+			});
+		} catch (Exception $e) {
+			return;
+		}
+		foreach ($entries as $entry) {
+			$source = $sourcedir . '/' . $entry;
+			if ($entry == '.' || $entry == '..' || is_link($source)) {
+				continue;
+			}
+			if (is_dir($source)) {
+				self::publishDir($source, $destinationdir . '/' . $entry, $uid, $gid, $modified_since, $filter);
+			} elseif (is_file($source) && filemtime($source) >= $modified_since && ($filter === null || $filter($entry) !== false)) {
+				self::publishFile($source, $destinationdir . '/' . $entry, $uid, $gid);
+			}
+		}
+	}
+
+	/**
 	 * Creates a directory below a users homedir and sets all directories,
 	 * which had to be created below with correct Owner/Group
 	 * (Copied from cron_tasks.php:rev1189 as we'll need this more often in future)
@@ -90,7 +269,7 @@ class FileDir
 			sort($subdirs);
 			foreach ($subdirs as $sdir) {
 				if (!is_dir($sdir)) {
-					// re-validate right before mkdir/chown -R: a customer-controlled path
+					// re-validate right before mkdir/chown: a customer-controlled path
 					// component could have been swapped for a symlink after $dirToCreate was
 					// first stored/validated. Skip only this component if it now escapes
 					// $homeDir - do not touch it, do not abort sibling directories.
@@ -104,15 +283,47 @@ class FileDir
 					} else {
 						$sdir = self::makeCorrectDir($sdir);
 					}
-					self::safe_exec('mkdir -p ' . escapeshellarg($sdir));
-					// place index
+
+					// The customer can swap any component of this path for a symlink at any
+					// time, so the checks above can be outdated by the time root acts on it.
+					// Keep every step as race-tolerant as possible:
+					// - plain mkdir (no -p) for everything below the homedir, so we only ever
+					//   chown a directory that *we* just created - if something already exists
+					//   there (e.g. a swapped-in symlink to an existing directory) mkdir fails
+					//   and we leave it alone
+					// - verify where the new directory really ended up before chown'ing it
+					// - chown -h without trailing slash: never dereference a symlink at the
+					//   last component, neither the operand nor anything found while recursing
+					$mkdir_status = 1;
+					if ($within_homedir && $sdir !== $homeDir) {
+						self::safe_exec('mkdir -- ' . escapeshellarg(rtrim($sdir, '/')), $mkdir_status);
+					} else {
+						self::safe_exec('mkdir -p -- ' . escapeshellarg(rtrim($sdir, '/')), $mkdir_status);
+					}
+					if ($mkdir_status !== 0) {
+						FroxlorLogger::getInstanceOf()->logAction(FroxlorLogger::CRON_ACTION, LOG_ERR, 'mkDirWithCorrectOwnership: could not create "' . $sdir . '", skipping chown');
+						continue;
+					}
+					$target = rtrim($sdir, '/');
+					if ($within_homedir) {
+						$real_target = realpath($target);
+						$real_home = realpath($homeDir);
+						if ($real_target === false || $real_home === false || strpos($real_target . '/', rtrim($real_home, '/') . '/') !== 0) {
+							FroxlorLogger::getInstanceOf()->logAction(FroxlorLogger::CRON_ACTION, LOG_ERR, 'mkDirWithCorrectOwnership: "' . $sdir . '" ended up outside of "' . $homeDir . '", skipping chown');
+							continue;
+						}
+						// from here on only use the resolved path
+						$target = $real_target;
+					}
+					self::safe_exec('chown -hR ' . (int)$uid . ':' . (int)$gid . ' -- ' . escapeshellarg($target));
+					// place index - after the chown and with the rights of the user: the new
+					// directory could be moved away and replaced by a link at any time
 					if ($placeindex) {
 						$loginname = Customer::getLoginNameByUid($uid);
 						if ($loginname !== false) {
-							self::storeDefaultIndex($loginname, $sdir, null);
+							self::storeDefaultIndex($loginname, $target . '/', null, false, (int)$uid, (int)$gid);
 						}
 					}
-					self::safe_exec('chown -R ' . (int)$uid . ':' . (int)$gid . ' ' . escapeshellarg($sdir));
 				}
 			}
 			return true;
@@ -145,41 +356,16 @@ class FileDir
 			// by checking each folder for being a symlink and whether it targets
 			// the customers homedir or points outside of it
 			if (!empty($fixed_homedir)) {
-				// normalize to exactly one trailing slash and no double-slashes, regardless of
-				// what the caller passed in - the offset below relies on this being unambiguous
-				$fixed_homedir = rtrim(preg_replace('#/+#', '/', $fixed_homedir), '/') . '/';
-				// also collapse double-slashes in $dir itself so re-validating an already
-				// normalized path (e.g. cron re-checking a stored destination) can't shift
-				// the split point and skip a path component
-				$dir_to_check = preg_replace('#/+#', '/', $dir);
-				$to_check = explode("/", substr($dir_to_check, strlen($fixed_homedir)), -1);
-				$check_dir = substr($fixed_homedir, 0, -1);
-				// Symlink check
-				foreach ($to_check as $sub_dir) {
-					$check_dir .= '/' . $sub_dir;
-					if (is_link($check_dir)) {
-						$original_target = $check_dir;
-						$check_dir = readlink($check_dir);
-						$link_dir = dirname($original_target);
-						// check whether the link is relative or absolute
-						if (substr($check_dir, 0, 1) != '/') {
-							// relative directory, prepend link_dir
-							$check_dir = $link_dir . '/' . $check_dir;
-						}
-						// resolve any '..'/'.' segments lexically (no filesystem access, so this
-						// also works for dangling targets) - otherwise a symlink target like
-						// '../../other_customer' would still lexically start with $fixed_homedir
-						// and slip past the prefix check below
-						$check_dir = self::resolveDotSegments($check_dir);
-						if (substr($check_dir, 0, strlen($fixed_homedir)) != $fixed_homedir) {
-							throw new Exception("Found symlink pointing outside of customer home directory: " . substr($original_target, strlen($fixed_homedir)));
-						}
-					}
-				}
+				// validate exactly what we return (bad characters are stripped by makeSecurePath(),
+				// so 'st:ep' would otherwise be checked as 'st:ep' but returned as 'step') and
+				// normalize the homedir the same way - the offset below relies on it
+				$fixed_homedir = rtrim(self::makeSecurePath($fixed_homedir), '/') . '/';
+				$dir_to_check = self::makeSecurePath($dir);
 				// check for the path to be within the given homedir
 				if (substr($dir_to_check, 0, strlen($fixed_homedir)) != $fixed_homedir) {
 					throw new Exception("Target path not within the required customer home directory");
 				}
+				self::checkSymlinksWithinHomedir($dir_to_check, $fixed_homedir);
 			}
 
 			return self::makeSecurePath($dir);
@@ -188,29 +374,81 @@ class FileDir
 	}
 
 	/**
-	 * Lexically resolves '..' and '.' segments in a path without touching the filesystem
-	 * (so it also works for symlink targets that don't exist (yet)). Unlike realpath()
-	 * this is a pure string operation and never returns false.
+	 * Checks every component of $path below $fixed_homedir for being a symlink and whether
+	 * it (completely resolved) points outside of the homedir
 	 *
-	 * @param string $path
+	 * @param string $path normalized path, has to start with $fixed_homedir
+	 * @param string $fixed_homedir normalized homedir with trailing slash
+	 *
+	 * @return void
+	 * @throws Exception
+	 */
+	private static function checkSymlinksWithinHomedir(string $path, string $fixed_homedir): void
+	{
+		clearstatcache(true);
+		// makeSecurePath() escapes spaces: shell-consumers get this as literal backslash,
+		// config-files as space, so whichever of the two exists has to be safe
+		$unescaped_path = str_replace('\\ ', ' ', $path);
+		if ($unescaped_path !== $path) {
+			self::checkSymlinksWithinHomedir($unescaped_path, str_replace('\\ ', ' ', $fixed_homedir));
+		}
+		// the homedir itself may legitimately be reached via a symlink (e.g. data-disk)
+		$real_homedir = rtrim(self::resolveSymlinks($fixed_homedir), '/') . '/';
+		$check_path = substr($fixed_homedir, 0, -1);
+		foreach (explode('/', substr($path, strlen($fixed_homedir))) as $sub_path) {
+			if ($sub_path === '') {
+				continue;
+			}
+			$check_path .= '/' . $sub_path;
+			if (is_link($check_path)) {
+				$real_path = rtrim(self::resolveSymlinks($check_path), '/') . '/';
+				if (substr($real_path, 0, strlen($real_homedir)) != $real_homedir) {
+					throw new Exception("Found symlink pointing outside of customer home directory: " . substr($check_path, strlen($fixed_homedir)));
+				}
+			}
+		}
+	}
+
+	/**
+	 * Resolves all symlinks of a path, following chains and links in the targets of other
+	 * links just like the kernel does. Unlike realpath() this also works for paths which
+	 * don't exist (yet), e.g. dangling links that can be completed later on.
+	 *
+	 * @param string $path absolute path
 	 *
 	 * @return string the resolved path
+	 * @throws Exception
 	 */
-	private static function resolveDotSegments(string $path): string
+	private static function resolveSymlinks(string $path): string
 	{
-		$absolute = substr($path, 0, 1) === '/';
-		$resolved = [];
-		foreach (explode('/', $path) as $part) {
+		$pending = explode('/', $path);
+		$resolved = '';
+		$links_followed = 0;
+		while (!empty($pending)) {
+			$part = array_shift($pending);
 			if ($part === '' || $part === '.') {
 				continue;
 			}
 			if ($part === '..') {
-				array_pop($resolved);
+				$resolved = substr($resolved, 0, (int)strrpos($resolved, '/'));
 				continue;
 			}
-			$resolved[] = $part;
+			$candidate = $resolved . '/' . $part;
+			if (!is_link($candidate)) {
+				$resolved = $candidate;
+				continue;
+			}
+			$target = readlink($candidate);
+			// same limit as the linux kernel, also catches symlink loops
+			if ($target === false || ++$links_followed > 40) {
+				throw new Exception("Could not resolve symlink: " . $candidate);
+			}
+			if (substr($target, 0, 1) == '/') {
+				$resolved = '';
+			}
+			$pending = array_merge(explode('/', $target), $pending);
 		}
-		return ($absolute ? '/' : '') . implode('/', $resolved);
+		return $resolved === '' ? '/' : $resolved;
 	}
 
 	/**
@@ -356,6 +594,9 @@ class FileDir
 	 * @param string $destination path where to create the file
 	 * @param object $logger FroxlorLogger object
 	 * @param bool $force force creation whatever the settings say (needed for task #2, create new user)
+	 * @param int $uid if given (with $gid), the file is written with the rights of that user, to be used
+	 *                 whenever the destination is (or is below) a directory the customer can write to
+	 * @param int $gid
 	 *
 	 * @return void
 	 * @throws Exception
@@ -364,7 +605,9 @@ class FileDir
 		string $loginname,
 		string $destination,
 		       $logger = null,
-		bool   $force = false
+		bool   $force = false,
+		int    $uid = 0,
+		int    $gid = 0
 	)
 	{
 		if ($force || (int)Settings::Get('system.store_index_file_subs') == 1) {
@@ -393,9 +636,15 @@ class FileDir
 				// replaceVariables
 				$htmlcontent = PhpHelper::replaceVariables($template['value'], $replace_arr);
 				$indexhtmlpath = self::makeCorrectFile($destination . '/index.' . $template['file_extension']);
-				$index_html_handler = fopen($indexhtmlpath, 'w');
-				fwrite($index_html_handler, $htmlcontent);
-				fclose($index_html_handler);
+				if ($uid > 0 && $gid > 0) {
+					if (!self::writeFileAs($indexhtmlpath, $htmlcontent, 0644, $uid, $gid) && $logger !== null) {
+						$logger->logAction(FroxlorLogger::CRON_ACTION, LOG_WARNING, 'Unable to write ' . escapeshellarg($indexhtmlpath));
+					}
+				} else {
+					$index_html_handler = fopen($indexhtmlpath, 'w');
+					fwrite($index_html_handler, $htmlcontent);
+					fclose($index_html_handler);
+				}
 				if ($logger !== null) {
 					$logger->logAction(
 						FroxlorLogger::CRON_ACTION,
@@ -412,7 +661,11 @@ class FileDir
 						'Running: cp -a ' . Froxlor::getInstallDir() . '/templates/misc/standardcustomer/* ' . escapeshellarg($destination)
 					);
 				}
-				self::safe_exec('cp -a ' . Froxlor::getInstallDir() . '/templates/misc/standardcustomer/* ' . escapeshellarg($destination));
+				if ($uid > 0 && $gid > 0) {
+					self::publishDir(Froxlor::getInstallDir() . '/templates/misc/standardcustomer/', $destination, $uid, $gid);
+				} else {
+					self::safe_exec('cp -a ' . Froxlor::getInstallDir() . '/templates/misc/standardcustomer/* ' . escapeshellarg($destination));
+				}
 			}
 		}
 	}
@@ -448,55 +701,16 @@ class FileDir
 		// by checking each folder and the file for being a symlink and whether it targets
 		// the customers homedir or points outside of it
 		if (!empty($fixed_homedir)) {
-			// normalize once so every check below (offset calculation, symlink-walk base,
-			// and the prefix comparisons) agrees on the same string - a $fixed_homedir with
-			// e.g. a legacy double-slash would otherwise mismatch a normalized $filename and
-			// reject an entirely legitimate path
-			$fixed_homedir = rtrim(preg_replace('#/+#', '/', self::makeCorrectDir($fixed_homedir)), '/') . '/';
-			$filename_to_check = preg_replace('#/+#', '/', $filename);
-			$to_check = explode("/", substr($filename_to_check, strlen($fixed_homedir)), -1);
-			$check_dir = substr($fixed_homedir, 0, -1);
-			// Symlink check
-			foreach ($to_check as $sub_dir) {
-				$check_dir .= '/' . $sub_dir;
-				if (is_link($check_dir)) {
-					$original_target = $check_dir;
-					$check_dir = readlink($check_dir);
-					$link_dir = dirname($original_target);
-					// check whether the link is relative or absolute
-					if (substr($check_dir, 0, 1) != '/') {
-						// relative directory, prepend link_dir
-						$check_dir = $link_dir . '/' . $check_dir;
-					}
-					// resolve any '..'/'.' segments lexically before the prefix check - otherwise
-					// a relative symlink target like '../../other_customer' would still lexically
-					// start with $fixed_homedir (since it's joined onto $link_dir first) and slip
-					// past the check below; see makeCorrectDir() for the same fix
-					$check_dir = self::resolveDotSegments($check_dir);
-					if (substr($check_dir, 0, strlen($fixed_homedir)) != $fixed_homedir) {
-						throw new Exception("Found symlink pointing outside of customer home directory: " . substr($original_target, strlen($fixed_homedir)));
-					}
-				}
-			}
+			// see makeCorrectDir(): validate exactly what we return. This includes the file itself
+			// being a symlink - only validate where it points to, but keep returning the path of
+			// the link (callers like 'ln -fTs' or unlink() need the link itself, not its target)
+			$fixed_homedir = rtrim(self::makeSecurePath(self::makeCorrectDir($fixed_homedir)), '/') . '/';
+			$filename_to_check = self::makeSecurePath($filename);
 			// check for the path to be within the given homedir
 			if (substr($filename_to_check, 0, strlen($fixed_homedir)) != $fixed_homedir) {
 				throw new Exception("Target path/file not within the required customer home directory");
 			}
-			// check whether file is symlink itself - only validate where it points to, but keep
-			// returning the path of the link (callers like 'ln -fTs' or unlink() need the link
-			// itself, not its target)
-			if (is_link($filename)) {
-				$link_target = readlink($filename);
-				if (substr($link_target, 0, 1) != '/') {
-					// relative target, resolve against the directory containing the link
-					$link_target = dirname($filename) . '/' . $link_target;
-				}
-				$link_target = self::resolveDotSegments($link_target);
-				$check_dir = FileDir::makeCorrectDir(dirname($link_target), $fixed_homedir);
-				if (substr($check_dir, 0, strlen($fixed_homedir)) != $fixed_homedir) {
-					throw new Exception("Found symlink pointing outside of customer home directory: " . substr($link_target, strlen($fixed_homedir)));
-				}
-			}
+			self::checkSymlinksWithinHomedir($filename_to_check, $fixed_homedir);
 		}
 
 		return self::makeSecurePath($filename);
@@ -734,7 +948,8 @@ class FileDir
 	{
 		if (self::isFreeBSD()) {
 			// FreeBSD style
-			return 'chflags ' . (($remove === true) ? 'noschg ' : 'schg ');
+			// -h: do not follow symlinks (chattr never does)
+			return 'chflags -h ' . (($remove === true) ? 'noschg ' : 'schg ');
 		} else {
 			// Linux style
 			return 'chattr ' . (($remove === true) ? '-i ' : '+i ');

@@ -85,7 +85,8 @@ class Ftps extends ApiCommand implements ResourceEntity
 			throw new Exception("You cannot access this resource", 405);
 		}
 
-		$is_defaultuser = $this->getBoolParam('is_defaultuser', true, 0);
+		// the default-user is only created by admins along with the customer itself
+		$is_defaultuser = $this->isAdmin() ? $this->getBoolParam('is_defaultuser', true, 0) : 0;
 		$login_enabled = $this->getBoolParam('login_enabled', true, 1);
 
 		if (($this->getUserDetail('ftps_used') < $this->getUserDetail('ftps') || $this->getUserDetail('ftps') == '-1') || $this->isAdmin() && $is_defaultuser == 1) {
@@ -101,7 +102,11 @@ class Ftps extends ApiCommand implements ResourceEntity
 			$ftpusername = $this->getParam('ftp_username', true, '');
 			$ftpdomain = $this->getParam('ftp_domain', true, '');
 
-			$additional_members = $this->getParam('additional_members', true, []);
+			// adding other users to the group of this customer is reserved to admins
+			$additional_members = $this->isAdmin() ? $this->getParam('additional_members', true, []) : [];
+			if (!is_array($additional_members)) {
+				$additional_members = [];
+			}
 			foreach ($additional_members as $index => $add_member) {
 				// members end up comma-joined, unsanitized, in the NSS group-file line built by
 				// Extrausers::generateFile() - reject anything but a plain username here so a
@@ -161,7 +166,14 @@ class Ftps extends ApiCommand implements ResourceEntity
 					"customerid" => $customer['customerid']
 				], true, true);
 
-				if ($ftpdomain_check && $ftpdomain_check['domain'] != $ftpdomain) {
+				if ($ftpdomain == '') {
+					Response::standardError([
+						'stringisempty',
+						'mydomain'
+					], '', true);
+				}
+				// the check-query is scoped to the customer, so no result means foreign or unknown domain
+				if (!$ftpdomain_check || $ftpdomain_check['domain'] != $ftpdomain) {
 					Response::standardError('maindomainnonexist', $ftpdomain, true);
 				}
 				$username = $ftpusername . "@" . $ftpdomain;
@@ -188,6 +200,11 @@ class Ftps extends ApiCommand implements ResourceEntity
 				$path = FileDir::makeCorrectDir($customer['documentroot'] . '/' . $path, $customer['documentroot']);
 				$cryptPassword = Crypt::makeCryptPassword($password, false, true);
 
+				// reserve the resource atomically, the check above is based on previously read data (concurrent requests)
+				if (!$is_defaultuser && !Customers::reserveUsage((int)$customer['customerid'], ['ftps_used' => 1])) {
+					throw new Exception("No more resources available", 406);
+				}
+
 				$stmt = Database::prepare("INSERT INTO `" . TABLE_FTP_USERS . "`
 						(`customerid`, `username`, `description`, `password`, `homedir`, `login_enabled`, `uid`, `gid`, `shell`)
 						VALUES (:customerid, :username, :description, :password, :homedir, :loginenabled, :guid, :guid, :shell)");
@@ -201,7 +218,14 @@ class Ftps extends ApiCommand implements ResourceEntity
 					"guid" => $customer['guid'],
 					"shell" => $shell
 				];
-				Database::pexecute($stmt, $params, true, true);
+				try {
+					Database::pexecute($stmt, $params, true, true);
+				} catch (Exception $e) {
+					if (!$is_defaultuser) {
+						Customers::decreaseUsage($customer['customerid'], 'ftps_used');
+					}
+					throw $e;
+				}
 
 				$result_stmt = Database::prepare("
 					SELECT `bytes_in_used` FROM `" . TABLE_FTP_QUOTATALLIES . "` WHERE `name` = :name
@@ -268,7 +292,6 @@ class Ftps extends ApiCommand implements ResourceEntity
 
 				if (!$is_defaultuser) {
 					// update customer usage
-					Customers::increaseUsage($customer['customerid'], 'ftps_used');
 					Customers::increaseUsage($customer['customerid'], 'ftp_lastaccountnumber');
 					Cronjob::inserttask(TaskId::REBUILD_NSSUSERS);
 				}
@@ -447,6 +470,7 @@ class Ftps extends ApiCommand implements ResourceEntity
 
 		// get needed customer info to reduce the ftp-user-counter by one
 		$customer = $this->getCustomerData();
+		$this->checkRecordOwner($customer, $result);
 
 		if (Settings::Get('system.allow_customer_shell') == '1' && $customer['shell_allowed'] == '1') {
 			$shell = Validate::validate(trim($shell), 'shell', '', '', [], true);
@@ -642,7 +666,22 @@ class Ftps extends ApiCommand implements ResourceEntity
 			$customer_data = $this->getUserData();
 		}
 
-		// add usage of this ftp-user to main-ftp user of customer if different
+		if ($result['username'] == $customer_data['loginname']) {
+			// do not allow removing default ftp-account
+			Response::standardError('ftp_cantdeletemainaccount', '', true);
+		}
+
+		// remove user itself, concurrent requests must not go on and reduce the usage more than once
+		$stmt = Database::prepare("
+			DELETE FROM `" . TABLE_FTP_USERS . "` WHERE `customerid` = :customerid AND `id` = :id
+		");
+		Database::pexecute($stmt, [
+			"customerid" => $customer_data['customerid'],
+			"id" => $id
+		], true, true);
+		$this->requireAffectedRow($stmt, "FTP user '" . $result['username'] . "'");
+
+		// add usage of this ftp-user to main-ftp user of customer
 		if ($result['username'] != $customer_data['loginname']) {
 			$stmt = Database::prepare("UPDATE `" . TABLE_FTP_USERS . "`
 				SET `up_count` = `up_count` + :up_count,
@@ -659,24 +698,12 @@ class Ftps extends ApiCommand implements ResourceEntity
 				"username" => $customer_data['loginname']
 			];
 			Database::pexecute($stmt, $params, true, true);
-		} else {
-			// do not allow removing default ftp-account
-			Response::standardError('ftp_cantdeletemainaccount', '', true);
 		}
 
 		// remove all quotatallies
 		$stmt = Database::prepare("DELETE FROM `" . TABLE_FTP_QUOTATALLIES . "` WHERE `name` = :name");
 		Database::pexecute($stmt, [
 			"name" => $result['username']
-		], true, true);
-
-		// remove user itself
-		$stmt = Database::prepare("
-			DELETE FROM `" . TABLE_FTP_USERS . "` WHERE `customerid` = :customerid AND `id` = :id
-		");
-		Database::pexecute($stmt, [
-			"customerid" => $customer_data['customerid'],
-			"id" => $id
 		], true, true);
 
 		// update ftp-groups

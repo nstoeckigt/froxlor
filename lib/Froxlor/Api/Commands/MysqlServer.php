@@ -29,10 +29,12 @@ use Exception;
 use Froxlor\Api\ApiCommand;
 use Froxlor\Api\ResourceEntity;
 use Froxlor\Database\Database;
+use Froxlor\Database\DbManager;
 use Froxlor\FileDir;
 use Froxlor\Froxlor;
 use Froxlor\FroxlorLogger;
 use Froxlor\PhpHelper;
+use Froxlor\Settings;
 use Froxlor\Validate\Validate;
 use PDO;
 use PDOException;
@@ -217,6 +219,8 @@ class MysqlServer extends ApiCommand implements ResourceEntity
 
 		// when removing, remove from list of allowed_mysqlservers from any customers
 		$this->removeDatabaseFromCustomerAllowedList($dbserver);
+		// the index might be re-used by a new database-server, so forget about global users created on this one
+		DbManager::untrackGlobalUser(0, $dbserver);
 
 		$description = $sql_root[$dbserver]['caption'] ?? "unknown";
 		$mysql_host = $sql_root[$dbserver]['host'] ?? "unknown";
@@ -240,6 +244,9 @@ class MysqlServer extends ApiCommand implements ResourceEntity
 		// server configuration at all - same boundary the admin UI and the write commands (validateAccess())
 		// already enforce; customers are handled further down via their own allowed_mysqlserver restriction
 		if ($this->isAdmin() && $this->getUserDetail('change_serversettings') == 0) {
+			throw new Exception("You cannot access this resource", 405);
+		}
+		if ($this->isAdmin() == false && Settings::IsInList('panel.customer_hide_options', 'mysql')) {
 			throw new Exception("You cannot access this resource", 405);
 		}
 
@@ -286,6 +293,9 @@ class MysqlServer extends ApiCommand implements ResourceEntity
 		if ($this->isAdmin() && $this->getUserDetail('change_serversettings') == 0) {
 			throw new Exception("You cannot access this resource", 405);
 		}
+		if ($this->isAdmin() == false && Settings::IsInList('panel.customer_hide_options', 'mysql')) {
+			throw new Exception("You cannot access this resource", 405);
+		}
 
 		if ($this->isAdmin() == false) {
 			$allowed_mysqls = json_decode($this->getUserDetail('allowed_mysqlserver'), true);
@@ -316,6 +326,9 @@ class MysqlServer extends ApiCommand implements ResourceEntity
 	{
 		// see listing() - a reseller is not permitted to see mysql server configuration at all
 		if ($this->isAdmin() && $this->getUserDetail('change_serversettings') == 0) {
+			throw new Exception("You cannot access this resource", 405);
+		}
+		if ($this->isAdmin() == false && Settings::IsInList('panel.customer_hide_options', 'mysql')) {
 			throw new Exception("You cannot access this resource", 405);
 		}
 
@@ -507,7 +520,7 @@ class MysqlServer extends ApiCommand implements ResourceEntity
 			return (int)$result['num_dbs'];
 		} else {
 			$dbserver = $this->getParam('mysql_server');
-			$customer_ids = $this->getAllowedCustomerIds();
+			$customer_ids = $this->getAllowedCustomerIds('mysql');
 			$result_stmt = Database::prepare("
 				SELECT COUNT(*) num_dbs FROM `" . TABLE_PANEL_DATABASES . "`
 				WHERE `customerid` IN (" . implode(", ", $customer_ids) . ") AND `dbserver` = :dbserver
@@ -566,9 +579,9 @@ class MysqlServer extends ApiCommand implements ResourceEntity
 			['sql' => $sql, 'sql_root' => $sql_root],
 			'automatically generated userdata.inc.php for froxlor'
 		);
-		chmod(Froxlor::getInstallDir() . "/lib/userdata.inc.php", 0700);
+		// only the owner (froxlor itself) needs to read and write the file, nobody else
+		chmod(Froxlor::getInstallDir() . "/lib/userdata.inc.php", 0600);
 		file_put_contents(Froxlor::getInstallDir() . "/lib/userdata.inc.php", $content);
-		chmod(Froxlor::getInstallDir() . "/lib/userdata.inc.php", 0400);
 		clearstatcache();
 		if (function_exists('opcache_invalidate')) {
 			@opcache_invalidate(Froxlor::getInstallDir() . "/lib/userdata.inc.php", true);

@@ -359,7 +359,7 @@ class Domains extends ApiCommand implements ResourceEntity
 				$p_ssl_ipandports = $this->getParam('ssl_ipandport', true, $dont_use_default_ssl_ipandport_if_empty ? [] : explode(',', Settings::Get('system.defaultsslip')));
 				$http2 = $this->getBoolParam('http2', true, 0);
 				$http3 = $this->getBoolParam('http3', true, 0);
-				$hsts_maxage = $this->getParam('hsts_maxage', true, 0);
+				$hsts_maxage = intval($this->getParam('hsts_maxage', true, 0));
 				$hsts_sub = $this->getBoolParam('hsts_sub', true, 0);
 				$hsts_preload = $this->getBoolParam('hsts_preload', true, 0);
 				$ocsp_stapling = $this->getBoolParam('ocsp_stapling', true, 0);
@@ -376,6 +376,9 @@ class Domains extends ApiCommand implements ResourceEntity
 						$p_ssl_protocols = $this->getParam('ssl_protocols', true, explode(',', Settings::Get('system.ssl_protocols')));
 						$ssl_cipher_list = $this->getParam('ssl_cipher_list', true, Settings::Get('system.ssl_cipher_list'));
 						$tlsv13_cipher_list = $this->getParam('tlsv13_cipher_list', true, Settings::Get('system.tlsv13_cipher_list'));
+						// both end up verbatim in the webserver config
+						$ssl_cipher_list = Validate::validate((string)$ssl_cipher_list, 'ssl_cipher_list', Validate::REGEX_CIPHER_LIST, '', [], true);
+						$tlsv13_cipher_list = Validate::validate((string)$tlsv13_cipher_list, 'tlsv13_cipher_list', Validate::REGEX_CIPHER_LIST, '', [], true);
 					}
 				}
 				$description = $this->getParam('description', true, '');
@@ -593,7 +596,7 @@ class Domains extends ApiCommand implements ResourceEntity
 					$mod_fcgid_maxrequests = '-1';
 				}
 
-				if ($openbasedir_path > 2 && $openbasedir_path < 0) {
+				if (!in_array((int)$openbasedir_path, [0, 1, 2], true)) {
 					$openbasedir_path = 0;
 				}
 
@@ -659,7 +662,7 @@ class Domains extends ApiCommand implements ResourceEntity
 				// Check if given documentroot is either a valid URL or a valid path
 				if (preg_match('/^https?\:\/\//', $documentroot)) {
 					$encoded = $idna_convert->encode($documentroot);
-					if (!Validate::validateUrl($encoded, true)) {
+					if (!Validate::validateUrl($encoded, true) || !Validate::isWebserverConfigSafe($encoded)) {
 						Response::standardError('invaliddocumentrooturl', '', true);
 					}
 					$documentroot = $encoded;
@@ -676,6 +679,34 @@ class Domains extends ApiCommand implements ResourceEntity
 				$domain_check = Database::pexecute_first($domain_check_stmt, [
 					'domain' => strtolower($domain)
 				], true, true);
+
+				// admins who can only manage their own customers must not add a domain which is
+				// located below a domain of another admin's customer (e.g. shop.example.com when
+				// example.com belongs to someone else). The standard-subdomain of the customer
+				// (below the system-hostname) is not affected by this.
+				$std_basedomain = Settings::Get('system.stdsubdomain') ?: Settings::Get('system.hostname');
+				if ($this->getUserDetail('customers_see_all') != '1' && strtolower($domain) != strtolower($customer['loginname'] . '.' . $std_basedomain)) {
+					$parent_labels = explode('.', strtolower($domain));
+					$parent_domains = [];
+					while (count($parent_labels) > 1) {
+						array_shift($parent_labels);
+						$parent_domains['pd' . count($parent_domains)] = implode('.', $parent_labels);
+					}
+					if (!empty($parent_domains)) {
+						$foreign_stmt = Database::prepare("
+							SELECT `domain` FROM `" . TABLE_PANEL_DOMAINS . "`
+							WHERE `adminid` <> :adminid
+							AND `domain` IN (:" . implode(', :', array_keys($parent_domains)) . ")
+							LIMIT 1
+						");
+						$foreign_domain = Database::pexecute_first($foreign_stmt, array_merge([
+							'adminid' => $this->getUserDetail('adminid')
+						], $parent_domains), true, true);
+						if ($foreign_domain) {
+							Response::standardError('subdomainofforeigndomain', $idna_convert->decode($domain), true);
+						}
+					}
+				}
 				$aliasdomain_check = [
 					'id' => 0
 				];
@@ -754,7 +785,9 @@ class Domains extends ApiCommand implements ResourceEntity
 					Response::standardError('adduserfirst', '', true);
 				} elseif ($domain_check && strtolower($domain_check['domain']) == strtolower($domain)) {
 					Response::standardError('domainalreadyexists', $idna_convert->decode($domain), true);
-				} elseif ($aliasdomain_check && $aliasdomain_check['id'] != $aliasdomain) {
+				} elseif ($aliasdomain != 0 && (!$aliasdomain_check || $aliasdomain_check['id'] != $aliasdomain)) {
+					// the check-query is scoped to the target customer, an empty result means the
+					// alias-target belongs to someone else (or is an alias / std-subdomain itself)
 					Response::standardError('domainisaliasorothercustomer', '', true);
 				} else {
 					$wwwserveralias = ($serveraliasoption == '1') ? '1' : '0';
@@ -911,6 +944,8 @@ class Domains extends ApiCommand implements ResourceEntity
 						Cronjob::inserttask(TaskId::REBUILD_RSPAMD);
 					}
 
+					// nobody else may be allowed to send as this domain (e.g. set while it was still unknown/external)
+					Domain::removeInvalidAllowedSenders();
 					$this->logger()->logAction(FroxlorLogger::ADM_ACTION, LOG_WARNING, "[API] added domain '" . $domain . "'");
 
 					$result = $this->apiCall('Domains.get', [
@@ -1022,8 +1057,13 @@ class Domains extends ApiCommand implements ResourceEntity
 		$aip_param = [];
 		if ($this->getUserDetail('ip') != "-1") {
 			// handle multiple-ip-array
-			$additional_ip_ids = array_map('intval', json_decode($this->getUserDetail('ip'), true));
-			$additional_ip_condition = " AND `ip` IN (" . implode(",", $additional_ip_ids) . ") ";
+			$additional_ip_ids = json_decode($this->getUserDetail('ip') ?? '', true);
+			if (is_array($additional_ip_ids) && !empty($additional_ip_ids)) {
+				$additional_ip_condition = " AND `id` IN (" . implode(",", array_map('intval', $additional_ip_ids)) . ") ";
+			} else {
+				// no ip/port allowed at all
+				$additional_ip_condition = " AND 1 = 0 ";
+			}
 		}
 
 		if (!empty($p_ipandports) && is_array($p_ipandports)) {
@@ -1229,7 +1269,8 @@ class Domains extends ApiCommand implements ResourceEntity
 			$p_ipandports = $this->getParam('ipandport', true, []);
 			$adminid = intval($this->getParam('adminid', true, $result['adminid']));
 
-			if ($this->getParam('customerid', true, 0) == 0 && $this->getParam('loginname', true, '') == '') {
+			if (Settings::Get('panel.allow_domain_change_customer') != '1' || ($this->getParam('customerid', true, 0) == 0 && $this->getParam('loginname', true, '') == '')) {
+				// no customer given or moving domains between customers is not allowed
 				$customerid = $result['customerid'];
 				$customer = $this->apiCall('Customers.get', [
 					'id' => $customerid
@@ -1277,7 +1318,7 @@ class Domains extends ApiCommand implements ResourceEntity
 			$sslenabled = $remove_ssl_ipandport ? false : $this->getBoolParam('sslenabled', true, $result['ssl_enabled']);
 			$http2 = $this->getBoolParam('http2', true, $result['http2']);
 			$http3 = $this->getBoolParam('http3', true, $result['http3']);
-			$hsts_maxage = $this->getParam('hsts_maxage', true, $result['hsts']);
+			$hsts_maxage = intval($this->getParam('hsts_maxage', true, $result['hsts']));
 			$hsts_sub = $this->getBoolParam('hsts_sub', true, $result['hsts_sub']);
 			$hsts_preload = $this->getBoolParam('hsts_preload', true, $result['hsts_preload']);
 			$ocsp_stapling = $this->getBoolParam('ocsp_stapling', true, $result['ocsp_stapling']);
@@ -1291,6 +1332,9 @@ class Domains extends ApiCommand implements ResourceEntity
 					$p_ssl_protocols = $this->getParam('ssl_protocols', true, explode(',', $result['ssl_protocols']));
 					$ssl_cipher_list = $this->getParam('ssl_cipher_list', true, $result['ssl_cipher_list']);
 					$tlsv13_cipher_list = $this->getParam('tlsv13_cipher_list', true, $result['tlsv13_cipher_list']);
+					// both end up verbatim in the webserver config
+					$ssl_cipher_list = Validate::validate((string)$ssl_cipher_list, 'ssl_cipher_list', Validate::REGEX_CIPHER_LIST, '', [], true);
+					$tlsv13_cipher_list = Validate::validate((string)$tlsv13_cipher_list, 'tlsv13_cipher_list', Validate::REGEX_CIPHER_LIST, '', [], true);
 				} else {
 					$p_ssl_protocols = [];
 					$ssl_cipher_list = "";
@@ -1324,21 +1368,40 @@ class Domains extends ApiCommand implements ResourceEntity
 			], true, true);
 			$alias_check = $alias_check['count'];
 
-			// count where we are used in email-accounts
+			// ids of this domain and all of its subdomains (they always move along with the domain)
+			$domaintree_ids = [(int)$result['id']];
+			$domaintree_stmt = Database::prepare("
+				SELECT `id` FROM `" . TABLE_PANEL_DOMAINS . "` WHERE `parentdomainid` = :resultid
+			");
+			Database::pexecute($domaintree_stmt, [
+				'resultid' => $result['id']
+			], true, true);
+			while ($domaintree_row = $domaintree_stmt->fetch(PDO::FETCH_ASSOC)) {
+				$domaintree_ids[] = (int)$domaintree_row['id'];
+			}
+			$domaintree_idlist = implode(', ', $domaintree_ids);
+
+			// count where we are used in email-accounts (including the subdomains)
 			$domain_emails_result_stmt = Database::prepare("
-				SELECT `email`, `email_full`, `destination`, `popaccountid`
-				FROM `" . TABLE_MAIL_VIRTUAL . "` WHERE `customerid` = :customerid AND `domainid` = :id
+				SELECT `email`, `email_full`, `destination`, `popaccountid`, `domainid`
+				FROM `" . TABLE_MAIL_VIRTUAL . "` WHERE `customerid` = :customerid AND `domainid` IN (" . $domaintree_idlist . ")
 			");
 			Database::pexecute($domain_emails_result_stmt, [
-				'customerid' => $result['customerid'],
-				'id' => $result['id']
+				'customerid' => $result['customerid']
 			], true, true);
 
-			$emails = Database::num_rows();
+			// addresses of the domain itself
+			$emails = 0;
+			// addresses, forwarders and accounts of the domain and its subdomains
+			$emails_tree = 0;
 			$email_forwarders = 0;
 			$email_accounts = 0;
 
 			while ($domain_emails_row = $domain_emails_result_stmt->fetch(PDO::FETCH_ASSOC)) {
+				$emails_tree++;
+				if ($domain_emails_row['domainid'] == $result['id']) {
+					$emails++;
+				}
 				if ($domain_emails_row['destination'] != '') {
 					$domain_emails_row['destination'] = explode(' ', FileDir::makeCorrectDestination($domain_emails_row['destination']));
 					$email_forwarders += count($domain_emails_row['destination']);
@@ -1366,7 +1429,7 @@ class Domains extends ApiCommand implements ResourceEntity
 				$params = [
 					'customerid' => $customerid,
 					'subdomains' => $subdomains,
-					'emails' => $emails,
+					'emails' => $emails_tree,
 					'forwarders' => $email_forwarders,
 					'accounts' => $email_accounts
 				];
@@ -1395,6 +1458,41 @@ class Domains extends ApiCommand implements ResourceEntity
 					}
 				} else {
 					$adminid = $result['adminid'];
+					if ($customerid != $result['customerid']) {
+						// the domain moves to a customer of another admin, it has to follow
+						// its new customer or the previous admin would keep access to it
+						// (unless it is assigned to an admin who can access all customers anyway)
+						$oldcustomer_stmt = Database::prepare("
+							SELECT `adminid` FROM `" . TABLE_PANEL_CUSTOMERS . "` WHERE `customerid` = :customerid
+						");
+						$oldcustomer = Database::pexecute_first($oldcustomer_stmt, [
+							'customerid' => $result['customerid']
+						], true, true);
+						$domainadmin_stmt = Database::prepare("
+							SELECT `customers_see_all` FROM `" . TABLE_PANEL_ADMINS . "` WHERE `adminid` = :adminid
+						");
+						$domainadmin = Database::pexecute_first($domainadmin_stmt, [
+							'adminid' => $result['adminid']
+						], true, true);
+						if ((empty($domainadmin) || $domainadmin['customers_see_all'] != '1')
+							&& (empty($oldcustomer) || $oldcustomer['adminid'] != $customer['adminid'])
+						) {
+							$adminid = (int)$customer['adminid'];
+						}
+						if ($adminid != $result['adminid']) {
+							$admin_stmt = Database::prepare("
+								SELECT * FROM `" . TABLE_PANEL_ADMINS . "`
+								WHERE `adminid` = :adminid AND ( `domains_used` < `domains` OR `domains` = '-1' )
+							");
+							$admin = Database::pexecute_first($admin_stmt, [
+								'adminid' => $adminid
+							], true, true);
+
+							if (empty($admin) || $admin['adminid'] != $adminid) {
+								Response::standardError('admindoesntexist', '', true);
+							}
+						}
+					}
 				}
 			} else {
 				$adminid = $result['adminid'];
@@ -1578,7 +1676,7 @@ class Domains extends ApiCommand implements ResourceEntity
 			}
 
 			// check changes of openbasedir-path variable
-			if ($openbasedir_path > 2 && $openbasedir_path < 0) {
+			if (!in_array((int)$openbasedir_path, [0, 1, 2], true)) {
 				$openbasedir_path = 0;
 			}
 
@@ -1652,7 +1750,7 @@ class Domains extends ApiCommand implements ResourceEntity
 			if ($documentroot != $result['documentroot']) {
 				if (preg_match('/^https?\:\/\//', $documentroot)) {
 					$encoded = $idna_convert->encode($documentroot);
-					if (!Validate::validateUrl($encoded, true)) {
+					if (!Validate::validateUrl($encoded, true) || !Validate::isWebserverConfigSafe($encoded)) {
 						Response::standardError('invaliddocumentrooturl', '', true);
 					}
 					$documentroot = $encoded;
@@ -1781,7 +1879,7 @@ class Domains extends ApiCommand implements ResourceEntity
 				Cronjob::inserttask(TaskId::REBUILD_DNS);
 			}
 			// check whether nameserver has been disabled, #581
-			if ($isbinddomain != $result['isbinddomain'] && $isbinddomain == 0) {
+			if ($isbinddomain != $result['isbinddomain'] && $isbinddomain == 0 && !Domain::isDomainNameUsedElsewhere($result['domain'], (int)$result['id'])) {
 				Cronjob::inserttask(TaskId::DELETE_DOMAIN_PDNS, $result['domain']);
 			}
 
@@ -1799,6 +1897,7 @@ class Domains extends ApiCommand implements ResourceEntity
 				Database::pexecute($del_stmt, [
 					'id' => $id
 				], true, true);
+				Domain::removeInvalidAllowedSenders();
 				$this->logger()->logAction(FroxlorLogger::ADM_ACTION, LOG_NOTICE, "[API] deleted domain #" . $id . " from mail-tables as is-email-domain was set to 0");
 			}
 
@@ -1811,7 +1910,9 @@ class Domains extends ApiCommand implements ResourceEntity
 					'id' => $id
 				], true, true);
 				// remove domain from acme.sh / lets encrypt if used
-				Cronjob::inserttask(TaskId::DELETE_DOMAIN_SSL, $result['domain']);
+				if (!Domain::isDomainNameUsedElsewhere($result['domain'], (int)$result['id'])) {
+					Cronjob::inserttask(TaskId::DELETE_DOMAIN_SSL, $result['domain']);
+				}
 			}
 
 			$updatechildren = '';
@@ -1823,21 +1924,21 @@ class Domains extends ApiCommand implements ResourceEntity
 			}
 
 			if ($customerid != $result['customerid'] && Settings::Get('panel.allow_domain_change_customer') == '1') {
+				// move the email addresses and accounts of the domain and all of its subdomains
 				$upd_data = [
-					'customerid' => $customerid,
-					'domainid' => $result['id']
+					'customerid' => $customerid
 				];
 				$upd_stmt = Database::prepare("
-					UPDATE `" . TABLE_MAIL_USERS . "` SET `customerid` = :customerid WHERE `domainid` = :domainid
+					UPDATE `" . TABLE_MAIL_USERS . "` SET `customerid` = :customerid WHERE `domainid` IN (" . $domaintree_idlist . ")
 				");
 				Database::pexecute($upd_stmt, $upd_data, true, true);
 				$upd_stmt = Database::prepare("
-					UPDATE `" . TABLE_MAIL_VIRTUAL . "` SET `customerid` = :customerid WHERE `domainid` = :domainid
+					UPDATE `" . TABLE_MAIL_VIRTUAL . "` SET `customerid` = :customerid WHERE `domainid` IN (" . $domaintree_idlist . ")
 				");
 				Database::pexecute($upd_stmt, $upd_data, true, true);
 				$upd_data = [
 					'subdomains' => $subdomains,
-					'emails' => $emails,
+					'emails' => $emails_tree,
 					'forwarders' => $email_forwarders,
 					'accounts' => $email_accounts
 				];
@@ -1864,7 +1965,7 @@ class Domains extends ApiCommand implements ResourceEntity
 				Database::pexecute($upd_stmt, $upd_data, true, true);
 			}
 
-			if ($adminid != $result['adminid'] && Settings::Get('panel.allow_domain_change_admin') == '1') {
+			if ($adminid != $result['adminid']) {
 				$upd_stmt = Database::prepare("
 					UPDATE `" . TABLE_PANEL_ADMINS . "` SET `domains_used` = `domains_used` + 1 WHERE `adminid` = :adminid
 				");
@@ -2010,14 +2111,13 @@ class Domains extends ApiCommand implements ResourceEntity
 				$upd_stmt = Database::prepare("
 					UPDATE `" . TABLE_MAIL_USERS . "`
 					SET `postfix`= :yesno, `pop3` = :pop3, `imap` = :imap
-					WHERE `customerid` = :customerid AND `domainid` = :domainid
+					WHERE `customerid` = :customerid AND `domainid` IN (" . $domaintree_idlist . ")
 				");
 				Database::pexecute($upd_stmt, [
 					'yesno' => $yesno,
 					'pop3' => $pop3,
 					'imap' => $imap,
-					'customerid' => $customerid,
-					'domainid' => $id
+					'customerid' => $customerid
 				]);
 
 				$this->logger()->logAction(FroxlorLogger::ADM_ACTION, LOG_NOTICE, "[API] " . ($deactivated ? 'deactivated' : 'reactivated') . " domain '" . $result['domain'] . "'");
@@ -2080,6 +2180,56 @@ class Domains extends ApiCommand implements ResourceEntity
 				WHERE `parentdomainid` = :parentdomainid
 			");
 			Database::pexecute($_update_stmt, $_update_data, true, true);
+
+			if ($customerid != $result['customerid'] && Settings::Get('panel.allow_domain_change_customer') == '1') {
+				// subdomains must not keep pointing into the docroot of the previous customer
+				$oldcustomer_stmt = Database::prepare("
+					SELECT `documentroot` FROM `" . TABLE_PANEL_CUSTOMERS . "` WHERE `customerid` = :customerid
+				");
+				$oldcustomer = Database::pexecute_first($oldcustomer_stmt, [
+					'customerid' => $result['customerid']
+				], true, true);
+				if (!empty($oldcustomer['documentroot'])) {
+					$upd_stmt = Database::prepare("
+						UPDATE `" . TABLE_PANEL_DOMAINS . "` SET
+						`documentroot` = CONCAT(:newroot, SUBSTRING(`documentroot`, CHAR_LENGTH(:oldroot) + 1))
+						WHERE `parentdomainid` = :parentdomainid
+						AND LEFT(`documentroot`, CHAR_LENGTH(:oldroot)) = :oldroot
+					");
+					Database::pexecute($upd_stmt, [
+						'newroot' => FileDir::makeCorrectDir($customer['documentroot']),
+						'oldroot' => FileDir::makeCorrectDir($oldcustomer['documentroot']),
+						'parentdomainid' => $id
+					], true, true);
+				}
+
+				// remove alias-links between the moved domains and domains of other customers
+				$aliasdest_stmt = Database::prepare("
+					SELECT DISTINCT `a`.`id` FROM `" . TABLE_PANEL_DOMAINS . "` `d`
+					JOIN `" . TABLE_PANEL_DOMAINS . "` `a` ON `d`.`aliasdomain` = `a`.`id`
+					WHERE `d`.`customerid` <> `a`.`customerid`
+					AND (`d`.`id` IN (" . $domaintree_idlist . ") OR `a`.`id` IN (" . $domaintree_idlist . "))
+				");
+				Database::pexecute($aliasdest_stmt, [], true, true);
+				$aliasdest_ids = $aliasdest_stmt->fetchAll(PDO::FETCH_COLUMN);
+				$upd_stmt = Database::prepare("
+					UPDATE `" . TABLE_PANEL_DOMAINS . "` `d`
+					JOIN `" . TABLE_PANEL_DOMAINS . "` `a` ON `d`.`aliasdomain` = `a`.`id`
+					SET `d`.`aliasdomain` = NULL
+					WHERE `d`.`customerid` <> `a`.`customerid`
+					AND (`d`.`id` IN (" . $domaintree_idlist . ") OR `a`.`id` IN (" . $domaintree_idlist . "))
+				");
+				Database::pexecute($upd_stmt, [], true, true);
+				// the certificates of the alias-destinations must not contain the removed aliases any longer
+				foreach ($aliasdest_ids as $aliasdest_id) {
+					Domain::triggerLetsEncryptCSRForAliasDestinationDomain((int)$aliasdest_id, $this->logger());
+				}
+
+				// remove allowed-senders between the moved domains and accounts of other customers
+				Domain::removeInvalidAllowedSenders();
+
+				Cronjob::inserttask(TaskId::REBUILD_VHOST);
+			}
 
 			// get current ip<>domain entries
 			$ip_sel_stmt = Database::prepare("
@@ -2249,6 +2399,7 @@ class Domains extends ApiCommand implements ResourceEntity
 				$del_stmt = Database::prepare("
 						DELETE FROM `" . TABLE_MAIL_VIRTUAL . "` WHERE " . $idString);
 				Database::pexecute($del_stmt, $paramString, true, true);
+				Domain::removeInvalidAllowedSenders();
 				$this->logger()->logAction(FroxlorLogger::ADM_ACTION, LOG_NOTICE, "[API] deleted domain/s from mail-tables");
 			}
 
@@ -2325,11 +2476,14 @@ class Domains extends ApiCommand implements ResourceEntity
 				Domain::triggerLetsEncryptCSRForAliasDestinationDomain($result['aliasdomain'], $this->logger());
 			}
 
-			// remove domains DNS from powerDNS if used, #581
-			Cronjob::inserttask(TaskId::DELETE_DOMAIN_PDNS, $result['domain']);
+			// these tasks act on the domain-name, so skip them if another entry with the same name exists
+			if (!Domain::isDomainNameUsedElsewhere($result['domain'], (int)$result['id'])) {
+				// remove domains DNS from powerDNS if used, #581
+				Cronjob::inserttask(TaskId::DELETE_DOMAIN_PDNS, $result['domain']);
 
-			// remove domain from acme.sh / lets encrypt if used
-			Cronjob::inserttask(TaskId::DELETE_DOMAIN_SSL, $result['domain']);
+				// remove domain from acme.sh / lets encrypt if used
+				Cronjob::inserttask(TaskId::DELETE_DOMAIN_SSL, $result['domain']);
+			}
 
 			$this->logger()->logAction(FroxlorLogger::ADM_ACTION, LOG_WARNING, "[API] deleted domain/subdomains (#" . $result['id'] . ")");
 			User::updateCounters();

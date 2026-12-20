@@ -241,6 +241,14 @@ class ValidateTest extends TestCase
 		$this->assertEquals('team@froxlor.org', $result);
 		$result = Validate::validateEmail('team.froxlor.org');
 		$this->assertFalse($result);
+		// characters without a special meaning are fine
+		$result = Validate::validateEmail("o'neil+tag#1/x=y@froxlor.org");
+		$this->assertEquals("o'neil+tag#1/x=y@froxlor.org", $result);
+		// GHSA-6vg8-hpgg-hg7r: no quoted local-parts and no address-literals
+		$this->assertFalse(Validate::validateEmail('"john doe"@froxlor.org'));
+		$this->assertFalse(Validate::validateEmail('a72.";rcpt=\'@victim.test\';#"@froxlor.org'));
+		$this->assertFalse(Validate::validateEmail('"a\\b"@froxlor.org'));
+		$this->assertFalse(Validate::validateEmail('team@[127.0.0.1]'));
 	}
 
 	public function testValidateUsername()
@@ -395,5 +403,15 @@ class ValidateTest extends TestCase
 		// malformed (missing quotes)
 		$result = Validate::validateDnsNaptr('100 10 U E2U+sip regexp .');
 		$this->assertFalse($result);
+	}
+
+	public function testIsWebserverConfigSafe()
+	{
+		foreach (['https://www.froxlor.org/a/b?c=d&e=f', '/errors/404.html', 'https://[2001:db8::1]:8443/x~y/(z)'] as $value) {
+			$this->assertTrue(Validate::isWebserverConfigSafe($value), $value);
+		}
+		foreach (['', 'https://a.b/;', 'https://a.b/$uri', "/a'b", '/a"b', '/a b', "/a\tb", "/a\nb", '/a{', '/a}', '/a#', '/a\\b', '/a`b'] as $value) {
+			$this->assertFalse(Validate::isWebserverConfigSafe($value), $value);
+		}
 	}
 }

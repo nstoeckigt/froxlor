@@ -31,10 +31,10 @@ final class Froxlor
 {
 
 	// Main version variable
-	const VERSION = '2.3.16-dev';
+	const VERSION = '2.3.19-dev';
 
 	// Database version (YYYYMMDDC where C is a daily counter)
-	const DBVERSION = '202610220';
+	const DBVERSION = '202612200';
 
 	// Distribution branding-tag (used for Debian etc.)
 	const BRANDING = '';

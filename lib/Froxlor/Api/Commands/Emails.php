@@ -149,22 +149,22 @@ class Emails extends ApiCommand implements ResourceEntity
 
 			// get needed customer info to reduce the email-address-counter by one
 			$customer = $this->getCustomerData('emails');
+			if ((int)$domain_check['customerid'] != (int)$customer['customerid']) {
+				Response::standardError('maindomainnonexist', $idna_convert->decode($domain), true);
+			}
 
-			// duplicate check
+			// duplicate check, among all customers as the mail-system resolves addresses by name only
 			$stmt = Database::prepare("
 				SELECT `id`, `email`, `email_full`, `iscatchall`, `destination`, `customerid` FROM `" . TABLE_MAIL_VIRTUAL . "`
 				WHERE (`email` = :email OR `email_full` = :emailfull )
-				AND `customerid`= :cid
 			");
 			$params = [
 				"email" => $email,
-				"emailfull" => $email_full,
-				"cid" => $customer['customerid']
+				"emailfull" => $email_full
 			];
-			$email_check = Database::pexecute_first($stmt, $params, true, true);
-
-			if ($email_check) {
-				if (strtolower($email_check['email_full']) == strtolower($email_full)) {
+			Database::pexecute($stmt, $params, true, true);
+			while ($email_check = $stmt->fetch(PDO::FETCH_ASSOC)) {
+				if ($email_check['customerid'] != $customer['customerid'] || strtolower($email_check['email_full']) == strtolower($email_full)) {
 					Response::standardError('emailexistalready', $idna_convert->decode($email_full), true);
 				} elseif ($email_check['email'] == $email) {
 					Response::standardError('youhavealreadyacatchallforthisdomain', '', true);
@@ -176,6 +176,11 @@ class Emails extends ApiCommand implements ResourceEntity
 				$spam_kill_level = Validate::validate($spam_kill_level, 'spam_kill_level', '/^\d{1,}(\.\d{1})?$/', '', [14.0], true);
 			}
 			$description = Validate::validate(trim($description), 'description', Validate::REGEX_DESC_TEXT, '', [], true);
+
+			// reserve the resource atomically, the check above is based on previously read data (concurrent requests)
+			if (!Customers::reserveUsage((int)$customer['customerid'], ['emails_used' => 1])) {
+				throw new Exception("No more resources available", 406);
+			}
 
 			$stmt = Database::prepare("
 				INSERT INTO `" . TABLE_MAIL_VIRTUAL . "` SET
@@ -204,10 +209,12 @@ class Emails extends ApiCommand implements ResourceEntity
 				"domainid" => $domain_check['id'],
 				"description" => $description
 			];
-			Database::pexecute($stmt, $params, true, true);
-
-			// update customer usage
-			Customers::increaseUsage($customer['customerid'], 'emails_used');
+			try {
+				Database::pexecute($stmt, $params, true, true);
+			} catch (Exception $e) {
+				Customers::decreaseUsage($customer['customerid'], 'emails_used');
+				throw $e;
+			}
 
 			Cronjob::inserttask(TaskId::REBUILD_RSPAMD);
 			$this->logger()->logAction($this->isAdmin() ? FroxlorLogger::ADM_ACTION : FroxlorLogger::USR_ACTION, LOG_NOTICE, "[API] added email address '" . $email_full . "'");
@@ -336,6 +343,7 @@ class Emails extends ApiCommand implements ResourceEntity
 
 		// get needed customer info to reduce the email-address-counter by one
 		$customer = $this->getCustomerData();
+		$this->checkRecordOwner($customer, $result);
 
 		// check for catchall-flag
 		$email = $result['email_full'];
@@ -519,12 +527,12 @@ class Emails extends ApiCommand implements ResourceEntity
 
 		// get needed customer info to reduce the email-address-counter by one
 		$customer = $this->getCustomerData();
+		$this->checkRecordOwner($customer, $result);
 
-		// check for forwarders
-		$number_forwarders = 0;
+		// the destinations the address is expected to have when it gets deleted
+		$destination = $result['destination'];
 		if ($result['destination'] != '') {
 			$result['destination'] = explode(' ', $result['destination']);
-			$number_forwarders = count($result['destination']);
 		}
 		// check whether this address is an account
 		if ($result['popaccountid'] != 0) {
@@ -534,19 +542,31 @@ class Emails extends ApiCommand implements ResourceEntity
 				'customerid' => $customer['customerid'],
 				'delete_userfiles' => $delete_userfiles
 			]);
-			$number_forwarders--;
+			// the account is removed from the destinations now
+			$current = $this->apiCall('Emails.get', [
+				'id' => $id
+			]);
+			$destination = $current['destination'];
 		}
 
-		// decrease forwarder counter
-		Customers::decreaseUsage($customer['customerid'], 'email_forwarders_used', '', $number_forwarders);
-		Admins::decreaseUsage($customer['customerid'], 'email_forwarders_used', '', $number_forwarders);
-
-		// delete address
-		$stmt = Database::prepare("DELETE FROM `" . TABLE_MAIL_VIRTUAL . "` WHERE `customerid`= :customerid AND `id`= :id");
+		// delete address, but only if it still has the destinations the forwarder-counter
+		// is reduced by, concurrent requests must not reduce the usage more than once
+		$stmt = Database::prepare("
+			DELETE FROM `" . TABLE_MAIL_VIRTUAL . "`
+			WHERE `customerid`= :customerid AND `id`= :id AND `destination` <=> :destination
+		");
 		Database::pexecute($stmt, [
 			"customerid" => $customer['customerid'],
-			"id" => $id
+			"id" => $id,
+			"destination" => $destination
 		], true, true);
+		$this->requireAffectedRow($stmt, "Email address '" . $result['email_full'] . "'");
+
+		// decrease forwarder counter
+		$number_forwarders = count(array_filter(explode(' ', (string)$destination), function ($entry) {
+			return trim($entry) != '';
+		}));
+		Customers::decreaseUsage($customer['customerid'], 'email_forwarders_used', '', $number_forwarders);
 		Customers::decreaseUsage($customer['customerid'], 'emails_used');
 
 		$this->logger()->logAction($this->isAdmin() ? FroxlorLogger::ADM_ACTION : FroxlorLogger::USR_ACTION, LOG_WARNING, "[API] deleted email address '" . $result['email_full'] . "'");

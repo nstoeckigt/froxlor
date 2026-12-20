@@ -17,7 +17,7 @@ case "$1" in
                 echo "  php $FROXLOR_DIR/bin/froxlor-cli froxlor:update --database --yes-to-all"
             fi
         else
-            echo "Froxlor 2.3.16-dev neu installiert unter $FROXLOR_DIR"
+            echo "Froxlor 2.3.19-dev neu installiert unter $FROXLOR_DIR"
             echo ""
             echo "Nächste Schritte:"
             echo "  1. Konfigurieren Sie lib/userdata.inc.php mit Ihren Datenbank-Zugangsdaten"

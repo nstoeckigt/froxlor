@@ -114,6 +114,7 @@ class EmailAccounts extends ApiCommand implements ResourceEntity
 				'emailaddr' => $emailaddr
 			]);
 			$id = $result['id'];
+			$this->checkRecordOwner($customer, $result);
 
 			$idna_convert = new IdnaWrapper();
 			$email_full = $result['email_full'];
@@ -180,6 +181,15 @@ class EmailAccounts extends ApiCommand implements ResourceEntity
 			}
 
 			// insert data
+			// reserve the resource atomically, the check above is based on previously read data (concurrent requests)
+			if (!Customers::reserveUsage((int)$customer['customerid'], ['email_accounts_used' => 1])) {
+				throw new Exception("No more resources available", 406);
+			}
+			if (!Customers::reserveUsage((int)$customer['customerid'], ['email_quota_used' => $quota])) {
+				Customers::decreaseUsage($customer['customerid'], 'email_accounts_used');
+				Response::standardError('allocatetoomuchquota', $quota, true);
+			}
+
 			$stmt = Database::prepare("INSERT INTO `" . TABLE_MAIL_USERS . "` SET
 				`customerid` = :cid,
 				`email` = :email,
@@ -212,7 +222,13 @@ class EmailAccounts extends ApiCommand implements ResourceEntity
 			if (Settings::Get('system.mailpwcleartext') == '1') {
 				$params["password"] = $password;
 			}
-			Database::pexecute($stmt, $params, true, true);
+			try {
+				Database::pexecute($stmt, $params, true, true);
+			} catch (Exception $e) {
+				Customers::decreaseUsage($customer['customerid'], 'email_accounts_used');
+				Customers::decreaseUsage($customer['customerid'], 'email_quota_used', '', $quota);
+				throw $e;
+			}
 			$popaccountid = Database::lastInsertId();
 
 			// add email address to its destination field
@@ -229,9 +245,6 @@ class EmailAccounts extends ApiCommand implements ResourceEntity
 			];
 			Database::pexecute($stmt, $params, true, true);
 
-			// update customer usage
-			Customers::increaseUsage($customer['customerid'], 'email_accounts_used');
-			Customers::increaseUsage($customer['customerid'], 'email_quota_used', '', $quota);
 
 			if ($sendinfomail) {
 				// replacer array for mail to create account on server
@@ -392,11 +405,13 @@ class EmailAccounts extends ApiCommand implements ResourceEntity
 
 		// get needed customer info to reduce the email-account-counter by one
 		$customer = $this->getCustomerData();
+		$this->checkRecordOwner($customer, $result);
 
 		// validation
 		$quota = Validate::validate($quota, 'email_quota', '/^\d+$/', 'vmailquotawrong', [], true);
 
 		$upd_query = "";
+		$quota_changed = false;
 		$upd_params = [
 			"id" => $result['popaccountid'],
 			"cid" => $customer['customerid']
@@ -437,6 +452,7 @@ class EmailAccounts extends ApiCommand implements ResourceEntity
 				}
 				$upd_query .= "`quota` = :quota";
 				$upd_params['quota'] = $quota;
+				$quota_changed = true;
 			}
 		} else {
 			// disable
@@ -455,16 +471,41 @@ class EmailAccounts extends ApiCommand implements ResourceEntity
 			}
 		}
 
+		// reserve additional quota atomically, the check above is based on previously read data (concurrent requests)
+		$quota_increase = $customer['email_quota'] != '-1' ? (int)$quota - (int)$result['quota'] : 0;
+		if ($quota_increase > 0 && !Customers::reserveUsage((int)$customer['customerid'], ['email_quota_used' => $quota_increase])) {
+			Response::standardError('allocatetoomuchquota', $quota, true);
+		}
+
 		// build update query
 		if (!empty($upd_query)) {
+			// a changed quota is only stored if the account still has the quota the difference
+			// in usage is calculated from, concurrent requests must not adjust the usage more than once
+			$upd_where = "";
+			if ($quota_changed) {
+				$upd_where = " AND `quota` = :old_quota";
+				$upd_params['old_quota'] = (int)$result['quota'];
+			}
 			$upd_stmt = Database::prepare("
-				UPDATE `" . TABLE_MAIL_USERS . "` SET " . $upd_query . " WHERE `id` = :id AND `customerid`= :cid
+				UPDATE `" . TABLE_MAIL_USERS . "` SET " . $upd_query . " WHERE `id` = :id AND `customerid`= :cid" . $upd_where . "
 			");
-			Database::pexecute($upd_stmt, $upd_params, true, true);
+			try {
+				Database::pexecute($upd_stmt, $upd_params, true, true);
+				if ($quota_changed) {
+					$this->requireAffectedRow($upd_stmt, "Email account of '" . $result['email_full'] . "'");
+				}
+			} catch (Exception $e) {
+				if ($quota_increase > 0) {
+					Customers::decreaseUsage($customer['customerid'], 'email_quota_used', '', $quota_increase);
+				}
+				throw $e;
+			}
 		}
 
 		if ($customer['email_quota'] != '-1') {
-			Customers::increaseUsage($customer['customerid'], 'email_quota_used', '', ($quota - $result['quota']));
+			if ($quota_increase <= 0) {
+				Customers::increaseUsage($customer['customerid'], 'email_quota_used', '', ($quota - $result['quota']));
+			}
 			Admins::increaseUsage($customer['adminid'], 'email_quota_used', '', ($quota - $result['quota']));
 		}
 
@@ -536,15 +577,19 @@ class EmailAccounts extends ApiCommand implements ResourceEntity
 
 		// get needed customer info to reduce the email-account-counter by one
 		$customer = $this->getCustomerData();
+		$this->checkRecordOwner($customer, $result);
 
-		// delete entry
+		// delete entry, but only if it still has the quota the usage is reduced by,
+		// concurrent requests must not reduce the usage more than once
 		$stmt = Database::prepare("
-			DELETE FROM `" . TABLE_MAIL_USERS . "` WHERE `customerid`= :cid AND `id`= :id
+			DELETE FROM `" . TABLE_MAIL_USERS . "` WHERE `customerid`= :cid AND `id`= :id AND `quota` = :quota
 		");
 		Database::pexecute($stmt, [
 			"cid" => $customer['customerid'],
-			"id" => $result['popaccountid']
+			"id" => $result['popaccountid'],
+			"quota" => (int)$result['quota']
 		], true, true);
+		$this->requireAffectedRow($stmt, "Email account of '" . $result['email_full'] . "'");
 
 		// update mail-virtual entry
 		$result['destination'] = str_replace($result['email_full'], '', $result['destination']);
@@ -573,6 +618,9 @@ class EmailAccounts extends ApiCommand implements ResourceEntity
 		// decrease usage for customer
 		Customers::decreaseUsage($customer['customerid'], 'email_accounts_used');
 		Customers::decreaseUsage($customer['customerid'], 'email_quota_used', '', $quota);
+
+		// allowed-senders of the account must not be inherited by a new account with the same address
+		\Froxlor\Domain\Domain::removeInvalidAllowedSenders();
 
 		$this->logger()->logAction($this->isAdmin() ? FroxlorLogger::ADM_ACTION : FroxlorLogger::USR_ACTION, LOG_WARNING, "[API] deleted email account for '" . $result['email_full'] . "'");
 		return $this->response($result);

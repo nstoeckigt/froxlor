@@ -477,7 +477,7 @@ class Nginx extends HttpConfigBase
 				}
 
 				if (isset($domain_or_ip['hsts']) && $domain_or_ip['hsts'] >= 0) {
-					$sslsettings .= 'add_header Strict-Transport-Security "max-age=' . $domain_or_ip['hsts'];
+					$sslsettings .= 'add_header Strict-Transport-Security "max-age=' . (int)$domain_or_ip['hsts'];
 					if ($domain_or_ip['hsts_sub'] == 1) {
 						$sslsettings .= '; includeSubDomains';
 					}
@@ -680,7 +680,10 @@ class Nginx extends HttpConfigBase
 				$possible_deactivated_webroot = $this->getWebroot($domain);
 			}
 			if ($this->deactivated == false) {
-				if (($ssl_vhost == false && $domain['ssl'] == '1' && $domain['ssl_redirect'] == '1') || Validate::validateUrl($domain['documentroot'])) {
+				if (($ssl_vhost == false && $domain['ssl'] == '1' && $domain['ssl_redirect'] == '1')
+					// a customer-given url is written unquoted, never let it break out of the return-statement
+					|| (Validate::validateUrl($domain['documentroot']) && Validate::isWebserverConfigSafe($domain['documentroot']))
+				) {
 					$uri = $domain['documentroot'];
 					if (substr($uri, -1) == '/') {
 						$uri = substr($uri, 0, -1);
@@ -706,7 +709,7 @@ class Nginx extends HttpConfigBase
 			$vhost_content .= $this->getWebroot($domain);
 
 			if ($this->deactivated == false) {
-				$vhost_content = $this->mergeVhostCustom($vhost_content, $this->createPathOptions($domain)) . "\n";
+				$vhost_content = $this->mergeVhostCustom($vhost_content, $this->createPathOptions($domain, $ssl_vhost)) . "\n";
 				$vhost_content .= $this->composePhpOptions($domain, $ssl_vhost);
 
 				$vhost_content .= isset($this->needed_htpasswds[$domain['id']]) ? $this->needed_htpasswds[$domain['id']] . "\n" : '';
@@ -881,7 +884,8 @@ class Nginx extends HttpConfigBase
 			// outside of it (see Domains::add()/update()), which is a trusted, admin-only
 			// escape hatch with no customer-writable containment to protect
 			$customerroot_prefix = rtrim(preg_replace('#/+#', '/', $domain['customerroot']), '/') . '/';
-			if (substr(preg_replace('#/+#', '/', $domain['documentroot']), 0, strlen($customerroot_prefix)) == $customerroot_prefix) {
+			$within_customerroot = substr(preg_replace('#/+#', '/', $domain['documentroot']), 0, strlen($customerroot_prefix)) == $customerroot_prefix;
+			if ($within_customerroot) {
 				try {
 					$safe_documentroot = FileDir::makeCorrectDir($domain['documentroot'], $domain['customerroot']);
 				} catch (Exception $e) {
@@ -892,6 +896,12 @@ class Nginx extends HttpConfigBase
 				$safe_documentroot = FileDir::makeCorrectDir($domain['documentroot']);
 			}
 			$webroot_text .= "\t" . 'root     ' . $safe_documentroot . ';' . "\n";
+			if ($within_customerroot) {
+				// the webserver has read-access to the files of all customers, a symlink
+				// in the customer's folder must not make it deliver files of someone else
+				$webroot_text .= "\t" . 'disable_symlinks if_not_owner from=' . rtrim(FileDir::makeCorrectDir($domain['customerroot']), '/') . ';' . "\n";
+				$this->warnIfAcmeChallengeUsesForeignSymlink();
+			}
 			$this->deactivated = false;
 		}
 
@@ -921,6 +931,36 @@ class Nginx extends HttpConfigBase
 		return $webroot_text;
 	}
 
+	/**
+	 * 'disable_symlinks if_not_owner' of the vhost is also in effect for the ACME challenge alias
+	 * (unless switched off in the acme-config, which is the case for new installations): if
+	 * the challenge path is reached via a symlink which belongs to another user than its
+	 * target, the challenge cannot be delivered - let the admin know
+	 */
+	private function warnIfAcmeChallengeUsesForeignSymlink(): void
+	{
+		static $checked = false;
+		if ($checked || Settings::Get('system.leenabled') != '1') {
+			return;
+		}
+		$checked = true;
+		$acmeconf = (string)@file_get_contents((string)Settings::Get('system.letsencryptacmeconf'));
+		if (strpos($acmeconf, 'disable_symlinks') !== false) {
+			return;
+		}
+		$check_path = '';
+		foreach (explode('/', trim(Settings::Get('system.letsencryptchallengepath') . '/.well-known/acme-challenge', '/')) as $part) {
+			$check_path .= '/' . $part;
+			if (is_link($check_path)) {
+				$link = @lstat($check_path);
+				$target = @stat($check_path);
+				if ($link !== false && $target !== false && $link['uid'] != $target['uid']) {
+					FroxlorLogger::getInstanceOf()->logAction(FroxlorLogger::CRON_ACTION, LOG_WARNING, 'nginx: the ACME challenge path uses the symlink "' . $check_path . '" which belongs to another user than its target, challenges will be denied. Please add "disable_symlinks off;" to the location in "' . Settings::Get('system.letsencryptacmeconf') . '"');
+				}
+			}
+		}
+	}
+
 	protected function mergeVhostCustom($vhost_frx, $vhost_usr)
 	{
 		// Clean froxlor defined settings
@@ -935,20 +975,18 @@ class Nginx extends HttpConfigBase
 			$line = trim($line);
 			$currentBlock[] = $line;
 
-			if (strpos($line, "{") !== false) {
+			$unquoted = self::stripQuotedValues($line);
+			if (strpos($unquoted, "{") !== false) {
 				$blockLevel++;
 			}
-			if (strpos($line, "}") !== false && $blockLevel > 0) {
+			if (strpos($unquoted, "}") !== false && $blockLevel > 0) {
 				$blockLevel--;
 			}
 
 			if ($line == "}" && $blockLevel == 0) {
 				if (in_array($currentBlock[0], $vhost_frx)) {
 					// Add to existing block
-					$pos = array_search($currentBlock[0], $vhost_frx);
-					do {
-						$pos++;
-					} while ($vhost_frx[$pos] != "}");
+					$pos = $this->findBlockEnd($vhost_frx, (int)array_search($currentBlock[0], $vhost_frx));
 
 					for ($i = 1; $i < count($currentBlock) - 1; $i++) {
 						array_splice($vhost_frx, $pos + $i - 1, 0, $currentBlock[$i]);
@@ -983,6 +1021,47 @@ class Nginx extends HttpConfigBase
 		return implode("\n", $vhost_frx);
 	}
 
+	/**
+	 * returns the index of the line closing the block that starts at $start, the block may
+	 * contain nested blocks. Braces within quoted values are ignored. If the block is not
+	 * closed properly, fall back to its first closing line (or the end of the config).
+	 *
+	 * @param array $lines
+	 * @param int $start
+	 *
+	 * @return int
+	 */
+	private function findBlockEnd(array $lines, int $start): int
+	{
+		$depth = 0;
+		$line_count = count($lines);
+		for ($i = $start; $i < $line_count; $i++) {
+			$unquoted = self::stripQuotedValues($lines[$i]);
+			$depth += substr_count($unquoted, '{') - substr_count($unquoted, '}');
+			if ($depth <= 0) {
+				return $i;
+			}
+		}
+		for ($i = $start + 1; $i < $line_count; $i++) {
+			if ($lines[$i] == '}') {
+				return $i;
+			}
+		}
+		return $line_count;
+	}
+
+	/**
+	 * removes quoted values from a config line, braces in there are no block delimiters
+	 *
+	 * @param string $line
+	 *
+	 * @return string
+	 */
+	private static function stripQuotedValues(string $line): string
+	{
+		return preg_replace('/"(?:\\\\.|[^"\\\\])*"|\'(?:\\\\.|[^\'\\\\])*\'/', '', $line);
+	}
+
 	private function cleanVhostStruct($vhost = null)
 	{
 		// Remove windows linebreaks
@@ -1005,7 +1084,7 @@ class Nginx extends HttpConfigBase
 		return $vhost;
 	}
 
-	protected function createPathOptions($domain)
+	protected function createPathOptions($domain, $ssl_vhost = false)
 	{
 		$result_stmt = Database::prepare("
 			SELECT * FROM " . TABLE_PANEL_HTACCESS . "
@@ -1025,7 +1104,9 @@ class Nginx extends HttpConfigBase
 				if (!Validate::validateUrl($defhandler)) {
 					$defhandler = FileDir::makeCorrectFile($defhandler);
 				}
-				$path_options .= "\t" . 'error_page   404    ' . $defhandler . ';' . "\n";
+				if (Validate::isWebserverConfigSafe(str_replace('\\ ', '', $defhandler))) {
+					$path_options .= "\t" . 'error_page   404    ' . $defhandler . ';' . "\n";
+				}
 			}
 
 			if (!empty($row['error403path'])) {
@@ -1033,7 +1114,9 @@ class Nginx extends HttpConfigBase
 				if (!Validate::validateUrl($defhandler)) {
 					$defhandler = FileDir::makeCorrectFile($defhandler);
 				}
-				$path_options .= "\t" . 'error_page   403    ' . $defhandler . ';' . "\n";
+				if (Validate::isWebserverConfigSafe(str_replace('\\ ', '', $defhandler))) {
+					$path_options .= "\t" . 'error_page   403    ' . $defhandler . ';' . "\n";
+				}
 			}
 
 			if (!empty($row['error500path'])) {
@@ -1041,7 +1124,9 @@ class Nginx extends HttpConfigBase
 				if (!Validate::validateUrl($defhandler)) {
 					$defhandler = FileDir::makeCorrectFile($defhandler);
 				}
-				$path_options .= "\t" . 'error_page   500 502 503 504    ' . $defhandler . ';' . "\n";
+				if (Validate::isWebserverConfigSafe(str_replace('\\ ', '', $defhandler))) {
+					$path_options .= "\t" . 'error_page   500 502 503 504    ' . $defhandler . ';' . "\n";
+				}
 			}
 
 			// if ($row['options_indexes'] != '0') {
@@ -1060,40 +1145,26 @@ class Nginx extends HttpConfigBase
 					$this->vhost_root_autoindex = false;
 				}
 
-				// check if we have a htpasswd for this path
-				// (damn nginx does not like more than one
-				// 'location'-part with the same path)
-				if (count($htpasswds) > 0) {
-					foreach ($htpasswds as $idx => $single) {
-						switch ($single['path']) {
-							case '/awstats/':
-							case '/webalizer/':
-							case '/goaccess/':
-								// no stats-alias in "location /"-context
-								break;
-							default:
-								if ($single['path'] == '/') {
-									$path_options .= "\t\t" . 'auth_basic            "' . $single['authname'] . '";' . "\n";
-									$path_options .= "\t\t" . 'auth_basic_user_file  ' . FileDir::makeCorrectFile($single['usrf']) . ';' . "\n";
-									if ($domain['phpenabled_customer'] == 1 && $domain['phpenabled_vhost'] == '1') {
-										$path_options .= "\t\t" . 'index    index.php index.html index.htm;' . "\n";
-									} else {
-										$path_options .= "\t\t" . 'index    index.html index.htm;' . "\n";
-									}
-									// remove already used entries so we do not have doubles
-									unset($htpasswds[$idx]);
-								}
-						}
-					}
-				}
 				$path_options .= "\t" . '}' . "\n";
 
 				$this->vhost_root_autoindex = false;
 			} else {
-				$path_options .= "\t" . 'location ^~ ' . FileDir::makeCorrectFile($path) . ' {' . "\n";
+				// "^~" disables all regex locations for this path: only use it where php has to stay
+				// behind a protection, otherwise php files would be served as plain text. Having its
+				// own protection the block is merged with the one (including php) created further down
+				$inherited_auth = $this->getInheritedAuthBasic($path, $htpasswds);
+				$is_protected = $inherited_auth != '' || in_array($path, array_column($htpasswds, 'path'));
+				$path_options .= "\t" . 'location ' . ($is_protected ? '^~ ' : '') . FileDir::makeCorrectFile($path) . ' {' . "\n";
 				if ($this->vhost_root_autoindex || $row['options_indexes'] != '0') {
 					$path_options .= "\t\t" . 'autoindex  on;' . "\n";
 					$this->vhost_root_autoindex = false;
+				}
+				if ($inherited_auth != '') {
+					$path_options .= $inherited_auth;
+					$path_options .= $this->getProtectedPhpLocation($domain, $ssl_vhost);
+				}
+				if (!$is_protected && $domain['phpenabled_customer'] == 1 && $domain['phpenabled_vhost'] == '1') {
+					$path_options .= "\t\t" . 'index    index.php index.html index.htm;' . "\n";
 				}
 				$path_options .= "\t" . '} ' . "\n";
 			}
@@ -1133,19 +1204,15 @@ class Nginx extends HttpConfigBase
 						break;
 					default:
 						if ($single['path'] == '/') {
-							$path_options .= "\t" . 'location ' . FileDir::makeCorrectDir($single['path']) . ' {' . "\n";
-						} else {
-							$path_options .= "\t" . 'location ^~ ' . FileDir::makeCorrectFile($single['path']) . ' {' . "\n";
+							$path_options .= $this->getServerAuthBasic($single);
+							break;
 						}
+						$path_options .= "\t" . 'location ^~ ' . FileDir::makeCorrectFile($single['path']) . ' {' . "\n";
 						$path_options .= "\t\t" . 'auth_basic            "' . $single['authname'] . '";' . "\n";
 						$path_options .= "\t\t" . 'auth_basic_user_file  ' . FileDir::makeCorrectFile($single['usrf']) . ';' . "\n";
 						if ($domain['phpenabled_customer'] == 1 && $domain['phpenabled_vhost'] == '1') {
 							$path_options .= "\t\t" . 'index    index.php index.html index.htm;' . "\n";
-							if ($domain['notryfiles'] != 1) {
-								$path_options .= "\t\t" . 'location ~ ^(.+?\.php)(/.*)?$ {' . "\n";
-								$path_options .= "\t\t\t" . 'try_files ' . $domain['nonexistinguri'] . ' @php;' . "\n";
-								$path_options .= "\t\t" . '}' . "\n\n";
-							}
+							$path_options .= $this->getProtectedPhpLocation($domain, $ssl_vhost);
 						} else {
 							$path_options .= "\t\t" . 'index    index.html index.htm;' . "\n";
 						}
@@ -1157,6 +1224,79 @@ class Nginx extends HttpConfigBase
 		}
 
 		return $path_options;
+	}
+
+	/**
+	 * php location to be used within a "location ^~" block of a protected folder, as
+	 * the regular one of the vhost is not used there. Without try_files there is no
+	 * @php location to refer to, so this has to be the complete one.
+	 *
+	 * @param array $domain
+	 * @param bool $ssl_vhost
+	 *
+	 * @return string
+	 */
+	protected function getProtectedPhpLocation(array &$domain, bool $ssl_vhost): string
+	{
+		if ($domain['phpenabled_customer'] != 1 || $domain['phpenabled_vhost'] != '1') {
+			return '';
+		}
+		if ($domain['notryfiles'] == 1) {
+			return $this->composePhpOptions($domain, $ssl_vhost);
+		}
+		return "\t\t" . 'location ~ ^(.+?\.php)(/.*)?$ {' . "\n"
+			. "\t\t\t" . 'try_files ' . $domain['nonexistinguri'] . ' @php;' . "\n"
+			. "\t\t" . '}' . "\n\n";
+	}
+
+	/**
+	 * Protecting the documentroot has to happen on server-level: regex locations (php, images
+	 * in custom vhost settings, ...) take precedence over "location /" and do not inherit from it.
+	 * ACME challenges must stay reachable, as acme.conf cannot be changed on existing systems,
+	 * the realm is set to "off" for them. Tokens are base64url (RFC 8555), hence no dot in
+	 * the pattern, so this never matches a script or any other regular file extension.
+	 *
+	 * @param array $single
+	 *
+	 * @return string
+	 */
+	protected function getServerAuthBasic(array $single): string
+	{
+		$auth = "\t" . 'set $froxlor_auth_realm "' . $single['authname'] . '";' . "\n";
+		$auth .= "\t" . 'if ($uri ~ ^/\.well-known/acme-challenge/[A-Za-z0-9_-]+$) {' . "\n";
+		$auth .= "\t\t" . 'set $froxlor_auth_realm off;' . "\n";
+		$auth .= "\t" . '}' . "\n";
+		$auth .= "\t" . 'auth_basic            $froxlor_auth_realm;' . "\n";
+		$auth .= "\t" . 'auth_basic_user_file  ' . FileDir::makeCorrectFile($single['usrf']) . ';' . "\n";
+		return $auth;
+	}
+
+	/**
+	 * A "location ^~ /parent/child" takes over the request from "location ^~ /parent" without
+	 * inheriting from it, so it needs the settings of the closest protected parent folder
+	 *
+	 * @param string $path
+	 * @param array $htpasswds
+	 *
+	 * @return string
+	 */
+	protected function getInheritedAuthBasic(string $path, array $htpasswds): string
+	{
+		$parent = null;
+		foreach ($htpasswds as $single) {
+			if ($single['path'] == $path) {
+				// has its own protection which ends up in the same location-block
+				return '';
+			}
+			if ($single['path'] != '/' && strpos($path, $single['path']) === 0 && ($parent === null || strlen($single['path']) > strlen($parent['path']))) {
+				$parent = $single;
+			}
+		}
+		if ($parent === null) {
+			return '';
+		}
+		return "\t\t" . 'auth_basic            "' . $parent['authname'] . '";' . "\n"
+			. "\t\t" . 'auth_basic_user_file  ' . FileDir::makeCorrectFile($parent['usrf']) . ';' . "\n";
 	}
 
 	protected function getHtpasswds($domain)
@@ -1250,6 +1390,7 @@ class Nginx extends HttpConfigBase
 		if ($statTool == 'awstats') {
 			$stats_text .= "\t" . 'location ~ ^/awstats-icon/(.*)$ {' . "\n";
 			$stats_text .= "\t\t" . 'alias ' . FileDir::makeCorrectDir(Settings::Get('system.awstats_icons')) . '$1;' . "\n";
+			$stats_text .= "\t\t" . 'disable_symlinks off;' . "\n";
 			$stats_text .= "\t" . '}' . "\n\n";
 		}
 
@@ -1307,7 +1448,9 @@ class Nginx extends HttpConfigBase
 					if (!Validate::validateUrl($defhandler)) {
 						$defhandler = FileDir::makeCorrectFile($defhandler);
 					}
-					$this->nginx_data[$vhosts_filename] .= 'error_page ' . $statusCode . ' ' . $defhandler . ';' . "\n";
+					if (Validate::isWebserverConfigSafe(str_replace('\\ ', '', $defhandler))) {
+						$this->nginx_data[$vhosts_filename] .= 'error_page ' . $statusCode . ' ' . $defhandler . ';' . "\n";
+					}
 				}
 			}
 		}

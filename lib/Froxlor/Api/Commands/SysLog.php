@@ -30,6 +30,7 @@ use Froxlor\Api\ApiCommand;
 use Froxlor\Api\ResourceEntity;
 use Froxlor\Database\Database;
 use Froxlor\FroxlorLogger;
+use Froxlor\Settings;
 use PDO;
 
 /**
@@ -74,7 +75,7 @@ class SysLog extends ApiCommand implements ResourceEntity
 			if (count($customer_names) > 0) {
 				$result_stmt = Database::prepare("
 				SELECT * FROM `" . TABLE_PANEL_LOG . "`
-				WHERE `user` = :loginname OR `user` IN ('" . implode("', '", $customer_names) . "')" . $this->getSearchWhere($query_fields, true) . $this->getOrderBy() . $this->getLimit());
+				WHERE (`user` = :loginname OR `user` IN ('" . implode("', '", $customer_names) . "'))" . $this->getSearchWhere($query_fields, true) . $this->getOrderBy() . $this->getLimit());
 			} else {
 				$result_stmt = Database::prepare("
 				SELECT * FROM `" . TABLE_PANEL_LOG . "`
@@ -82,6 +83,10 @@ class SysLog extends ApiCommand implements ResourceEntity
 			}
 			$query_fields['loginname'] = $this->getUserDetail('loginname');
 		} else {
+			// customer: the logger feature may be hidden by the admin
+			if (Settings::IsInList('panel.customer_hide_options', 'extras') || Settings::IsInList('panel.customer_hide_options', 'extras.logger')) {
+				throw new Exception("You cannot access this resource", 405);
+			}
 			// every one else just sees their logs
 			$result_stmt = Database::prepare("
 			SELECT * FROM `" . TABLE_PANEL_LOG . "`
@@ -127,7 +132,7 @@ class SysLog extends ApiCommand implements ResourceEntity
 			if (count($customer_names) > 0) {
 				$result_stmt = Database::prepare("
 					SELECT COUNT(*) as num_logs FROM `" . TABLE_PANEL_LOG . "`
-					WHERE `user` = :loginname OR `user` IN ('" . implode("', '", $customer_names) . "')
+					WHERE (`user` = :loginname OR `user` IN ('" . implode("', '", $customer_names) . "'))
 				" . $this->getSearchWhere($query_fields, true));
 			} else {
 				$result_stmt = Database::prepare("
@@ -139,6 +144,10 @@ class SysLog extends ApiCommand implements ResourceEntity
 				'loginname' => $this->getUserDetail('loginname')
 			];
 		} else {
+			// customer: the logger feature may be hidden by the admin
+			if (Settings::IsInList('panel.customer_hide_options', 'extras') || Settings::IsInList('panel.customer_hide_options', 'extras.logger')) {
+				throw new Exception("You cannot access this resource", 405);
+			}
 			// every one else just sees their logs
 			$result_stmt = Database::prepare("
 				SELECT COUNT(*) as num_logs FROM `" . TABLE_PANEL_LOG . "`
@@ -192,7 +201,7 @@ class SysLog extends ApiCommand implements ResourceEntity
 	 */
 	public function delete()
 	{
-		if ($this->isAdmin()) {
+		if ($this->isAdmin() && $this->getUserDetail('change_serversettings') == '1') {
 			$min_to_keep = self::getParam('min_to_keep', true, 10);
 			if ($min_to_keep < 0) {
 				$min_to_keep = 0;
@@ -213,7 +222,7 @@ class SysLog extends ApiCommand implements ResourceEntity
 				}
 				if (count($customer_names) > 0) {
 					$result_stmt = Database::prepare("
-						DELETE FROM `" . TABLE_PANEL_LOG . "` WHERE `date` < :trunc AND `user` = :loginname OR `user` IN ('" . implode("', '", $customer_names) . "')
+						DELETE FROM `" . TABLE_PANEL_LOG . "` WHERE `date` < :trunc AND (`user` = :loginname OR `user` IN ('" . implode("', '", $customer_names) . "'))
 					");
 				} else {
 					$result_stmt = Database::prepare("

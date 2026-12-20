@@ -90,6 +90,9 @@ class Mysqls extends ApiCommand implements ResourceEntity
 			$databasedescription = Validate::validate(trim($databasedescription), 'description', Validate::REGEX_DESC_TEXT, '', [], true);
 			if (!empty($databasename)) {
 				$databasename = Validate::validate(trim($databasename), 'database_name', '/^[A-Za-z0-9][A-Za-z0-9\-_]+$/i', '', [], true);
+			} elseif (strtoupper(Settings::Get('customer.mysqlprefix')) == 'DBNAME') {
+				// the database(-user) would be named like the customer's global database-user
+				Response::standardError('mysqldbnamerequired', '', true);
 			}
 
 			// validate whether the dbserver exists
@@ -118,45 +121,53 @@ class Mysqls extends ApiCommand implements ResourceEntity
 				'loginname' => ($this->isAdmin() ? $customer['loginname'] : $this->getUserDetail('loginname')),
 				'mysql_lastaccountnumber' => ($this->isAdmin() ? $customer['mysql_lastaccountnumber'] : $this->getUserDetail('mysql_lastaccountnumber'))
 			];
-			// create database, user, set permissions, etc.pp.
-			$dbm = new DbManager($this->logger());
+			// reserve the resource atomically, the check above is based on previously read data (concurrent requests)
+			if (!Customers::reserveUsage((int)$customer['customerid'], ['mysqls_used' => 1])) {
+				throw new Exception("No more resources available", 406);
+			}
+			try {
+				// create database, user, set permissions, etc.pp.
+				$dbm = new DbManager($this->logger());
 
-			if (strtoupper(Settings::Get('customer.mysqlprefix')) == 'DBNAME' && !empty($databasename)) {
-				if (strlen($newdb_params['loginname'] . '_' . $databasename) > Database::getSqlUsernameLength()) {
-					throw new Exception("Database name cannot be longer than " . (Database::getSqlUsernameLength() - strlen($newdb_params['loginname'] . '_')) . " characters.", 406);
+				if (strtoupper(Settings::Get('customer.mysqlprefix')) == 'DBNAME' && !empty($databasename)) {
+					if (strlen($newdb_params['loginname'] . '_' . $databasename) > Database::getSqlUsernameLength()) {
+						throw new Exception("Database name cannot be longer than " . (Database::getSqlUsernameLength() - strlen($newdb_params['loginname'] . '_')) . " characters.", 406);
+					}
+					$username = $dbm->createDatabase($newdb_params['loginname'] . '_' . $databasename, $password, $dbserver, 0, $newdb_params['loginname']);
+				} else {
+					$username = $dbm->createDatabase($newdb_params['loginname'], $password, $dbserver, $newdb_params['mysql_lastaccountnumber'], $newdb_params['loginname']);
 				}
-				$username = $dbm->createDatabase($newdb_params['loginname'] . '_' . $databasename, $password, $dbserver, 0, $newdb_params['loginname']);
-			} else {
-				$username = $dbm->createDatabase($newdb_params['loginname'], $password, $dbserver, $newdb_params['mysql_lastaccountnumber'], $newdb_params['loginname']);
-			}
 
-			// we've checked against the password in dbm->createDatabase
-			if ($username == false) {
-				Response::standardError('passwordshouldnotbeusername', '', true);
-			}
+				// we've checked against the password in dbm->createDatabase
+				if ($username == false) {
+					Response::standardError('passwordshouldnotbeusername', '', true);
+				}
 
-			// add database info to froxlor
-			$stmt = Database::prepare("
-				INSERT INTO `" . TABLE_PANEL_DATABASES . "`
-				SET
-				`customerid` = :customerid,
-				`databasename` = :databasename,
-				`description` = :description,
-				`dbserver` = :dbserver
-			");
-			$params = [
-				"customerid" => $customer['customerid'],
-				"databasename" => $username,
-				"description" => $databasedescription,
-				"dbserver" => $dbserver
-			];
-			Database::pexecute($stmt, $params, true, true);
+				// add database info to froxlor
+				$stmt = Database::prepare("
+					INSERT INTO `" . TABLE_PANEL_DATABASES . "`
+					SET
+					`customerid` = :customerid,
+					`databasename` = :databasename,
+					`description` = :description,
+					`dbserver` = :dbserver
+				");
+				$params = [
+					"customerid" => $customer['customerid'],
+					"databasename" => $username,
+					"description" => $databasedescription,
+					"dbserver" => $dbserver
+				];
+				Database::pexecute($stmt, $params, true, true);
+			} catch (Exception $e) {
+				Customers::decreaseUsage($customer['customerid'], 'mysqls_used');
+				throw $e;
+			}
 			$databaseid = Database::lastInsertId();
 			$params['id'] = $databaseid;
 
 			// update customer usage
-			Customers::increaseUsage($customer['customerid'], 'mysqls_used');
-			Customers::increaseUsage($customer['customerid'], 'mysql_lastaccountnumber');
+			Customers::increaseUsage($customer['customerid'], 'mysql_lastaccountnumber', '', $dbm->getAccountNumberIncrease());
 
 			// send info-mail?
 			if ($sendinfomail == 1) {
@@ -361,6 +372,7 @@ class Mysqls extends ApiCommand implements ResourceEntity
 			'mysql_server' => $dbserver
 		]);
 		$id = $result['id'];
+		$this->checkRecordOwner($customer, $result);
 
 		// parameters
 		$password = $this->getParam('mysql_password', true, '');
@@ -550,19 +562,26 @@ class Mysqls extends ApiCommand implements ResourceEntity
 			'mysql_server' => $dbserver
 		]);
 		$id = $result['id'];
+		$this->checkRecordOwner($customer, $result);
+
+		// only revoke privileges of the customer's global user if froxlor created it
+		$global_user = DbManager::isGlobalUserTracked($customer['loginname'], (int)$result['dbserver']) ? $customer['loginname'] : '';
 
 		// Begin root-session
 		Database::needRoot(true, $result['dbserver'], false);
 		$dbm = new DbManager($this->logger());
-		$dbm->getManager()->deleteDatabase($result['databasename'], $customer['loginname']);
+		$dbm->getManager()->deleteDatabase($result['databasename'], $global_user);
 		Database::needRoot(false);
 		// End root-session
 
 		// delete from table
-		$stmt = Database::prepare("DELETE FROM `" . TABLE_PANEL_DATABASES . "` WHERE `id` = :id");
+		$stmt = Database::prepare("DELETE FROM `" . TABLE_PANEL_DATABASES . "` WHERE `id` = :id AND `customerid` = :customerid");
 		Database::pexecute($stmt, [
-			"id" => $id
+			"id" => $id,
+			"customerid" => $customer['customerid']
 		], true, true);
+		// concurrent requests must not go on and reduce the usage more than once
+		$this->requireAffectedRow($stmt, "Database '" . $result['databasename'] . "'");
 
 		// get needed customer info to reduce the mysql-usage-counter by one
 		$mysql_used = $customer['mysqls_used'];

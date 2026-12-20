@@ -222,6 +222,37 @@ class SubDomainsTest extends TestCase
 		$this->assertEquals('https://www.froxlor.org/', $result['documentroot']);
 	}
 
+	/**
+	 * the redirect-url is written unquoted into the nginx vhost
+	 *
+	 * @dataProvider configBreakingRedirectUrls
+	 */
+	public function testCustomerSubDomainsUpdateRedirectUrlConfigBreaking(string $url)
+	{
+		global $admin_userdata;
+		// get customer
+		$json_result = Customers::getLocal($admin_userdata, array(
+			'loginname' => 'test1'
+		))->get();
+		$customer_userdata = json_decode($json_result, true)['data'];
+
+		$this->expectExceptionMessage("The URL you have entered for the documentroot is not valid");
+		SubDomains::getLocal($customer_userdata, [
+			'domainname' => 'mysub.test2.local',
+			'url' => $url
+		])->update();
+	}
+
+	public function configBreakingRedirectUrls(): array
+	{
+		return [
+			['https://www.froxlor.org/;'],
+			['https://www.froxlor.org/$host'],
+			["https://www.froxlor.org/a'b"],
+			['https://www.froxlor.org/x;return 200'],
+		];
+	}
+
 	public function testCustomerSubDomainsList()
 	{
 		global $admin_userdata;
@@ -312,5 +343,31 @@ class SubDomainsTest extends TestCase
 		$this->expectExceptionCode(400);
 		$this->expectExceptionMessage('The domains DNS does not include any of the chosen IP addresses. Let\'s Encrypt certificate generation not possible.');
 		SubDomains::getLocal($customer_userdata, $data)->add();
+	}
+
+	/**
+	 * regression test: hsts_maxage was stored unvalidated and written verbatim
+	 * into the Strict-Transport-Security header line of the ssl-vhost
+	 */
+	public function testCustomerSubDomainsAddHstsMaxageIsInteger()
+	{
+		global $admin_userdata;
+
+		// get customer
+		$json_result = Customers::getLocal($admin_userdata, array(
+			'loginname' => 'test1'
+		))->get();
+		$customer_userdata = json_decode($json_result, true)['data'];
+
+		$data = [
+			'subdomain' => 'hststest',
+			'domain' => 'test2.local',
+			'hsts_maxage' => "0\"\n\""
+		];
+		$json_result = SubDomains::getLocal($customer_userdata, $data)->add();
+		$result = json_decode($json_result, true)['data'];
+		$this->assertSame('0', (string)$result['hsts']);
+
+		SubDomains::getLocal($customer_userdata, ['id' => $result['id']])->delete();
 	}
 }

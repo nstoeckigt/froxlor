@@ -100,6 +100,10 @@ class SubDomains extends ApiCommand implements ResourceEntity
 	 */
 	public function add()
 	{
+		if ($this->isAdmin() == false && Settings::IsInList('panel.customer_hide_options', 'domains')) {
+			throw new Exception("You cannot access this resource", 405);
+		}
+
 		if (($this->getUserDetail('subdomains_used') < $this->getUserDetail('subdomains') || $this->getUserDetail('subdomains') == '-1') || $this->isAdmin()) {
 			// parameters
 			$subdomain = $this->getParam('subdomain');
@@ -120,7 +124,7 @@ class SubDomains extends ApiCommand implements ResourceEntity
 				$letsencrypt = $this->getBoolParam('letsencrypt', true, 0);
 				$http2 = $this->getBoolParam('http2', true, 0);
 				$http3 = $this->getBoolParam('http3', true, 0);
-				$hsts_maxage = $this->getParam('hsts_maxage', true, 0);
+				$hsts_maxage = intval($this->getParam('hsts_maxage', true, 0));
 				$hsts_sub = $this->getBoolParam('hsts_sub', true, 0);
 				$hsts_preload = $this->getBoolParam('hsts_preload', true, 0);
 			} else {
@@ -162,12 +166,14 @@ class SubDomains extends ApiCommand implements ResourceEntity
 				Response::standardError('admin_domain_emailsystemhostname', '', true);
 			}
 
-			// check whether the domain already exists
+			// check whether the domain already exists, the name must be unique among all customers as
+			// e.g. the mail-system resolves addresses by domain-name only (an email-only domain of the
+			// same customer may be turned into a subdomain though)
 			$completedomain_stmt = Database::prepare("
-				SELECT * FROM `" . TABLE_PANEL_DOMAINS . "`
+				SELECT `id`, `domain` FROM `" . TABLE_PANEL_DOMAINS . "`
 				WHERE `domain` = :domain
-				AND `customerid` = :customerid
-				AND `email_only` = '0'
+				AND (`customerid` <> :customerid OR `email_only` = '0')
+				LIMIT 1
 			");
 			$completedomain_check = Database::pexecute_first($completedomain_stmt, [
 				"domain" => $completedomain,
@@ -209,7 +215,7 @@ class SubDomains extends ApiCommand implements ResourceEntity
 			$_doredirect = false;
 			$path = $this->validateDomainDocumentRoot($path, $url, $customer, $completedomain, $_doredirect);
 
-			if ($openbasedir_path > 2 && $openbasedir_path < 0) {
+			if (!in_array((int)$openbasedir_path, [0, 1, 2], true)) {
 				$openbasedir_path = 0;
 			}
 
@@ -232,12 +238,28 @@ class SubDomains extends ApiCommand implements ResourceEntity
 			} elseif ($subdomain == 'www' && $domain_check['wwwserveralias'] == '1') {
 				// you cannot add 'www' as subdomain when the maindomain generates a www-alias
 				Response::standardError('wwwnotallowed', '', true);
-			} elseif ($completedomain_check && strtolower($completedomain_check['domain']) == strtolower($completedomain)) {
-				// the domain does already exist as main-domain
-				Response::standardError('domainexistalready', $completedomain, true);
 			} elseif ((int)$domain_check['deactivated'] == 1) {
 				// main domain is deactivated
 				Response::standardError('maindomaindeactivated', $domain, true);
+			}
+
+			// the new subdomain must not be located below a domain of another customer which itself is located below
+			// the given main domain (e.g. www.shop.example.com when shop.example.com belongs to another customer)
+			$parentdomain = strtolower($domain_check['domain']);
+			$foreign_stmt = Database::prepare("
+				SELECT `domain` FROM `" . TABLE_PANEL_DOMAINS . "`
+				WHERE `customerid` <> :customerid
+				AND `domain` LIKE :parentpattern
+			");
+			Database::pexecute($foreign_stmt, [
+				"customerid" => $customer['customerid'],
+				"parentpattern" => '%.' . str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $parentdomain)
+			], true, true);
+			while ($foreign_domain = $foreign_stmt->fetch(PDO::FETCH_ASSOC)) {
+				$foreign_suffix = '.' . strtolower($foreign_domain['domain']);
+				if (substr(strtolower($completedomain), -strlen($foreign_suffix)) === $foreign_suffix) {
+					Response::standardError('subdomainofforeigndomain', $completedomain, true);
+				}
 			}
 
 			// if allowed, check for 'is email domain'-flag
@@ -320,6 +342,11 @@ class SubDomains extends ApiCommand implements ResourceEntity
 				}
 			}
 
+			// reserve the resource atomically, the check above is based on previously read data (concurrent requests)
+			if (!Customers::reserveUsage((int)$customer['customerid'], ['subdomains_used' => 1])) {
+				throw new Exception("No more resources available", 406);
+			}
+
 			// actually insert domain
 			$stmt = Database::prepare("
 				INSERT INTO `" . TABLE_PANEL_DOMAINS . "` SET
@@ -390,7 +417,12 @@ class SubDomains extends ApiCommand implements ResourceEntity
 				"sslenabled" => $sslenabled,
 				"dkim" => $domain_check['dkim'],
 			];
-			Database::pexecute($stmt, $params, true, true);
+			try {
+				Database::pexecute($stmt, $params, true, true);
+			} catch (Exception $e) {
+				Customers::decreaseUsage($customer['customerid'], 'subdomains_used');
+				throw $e;
+			}
 			$subdomain_id = Database::lastInsertId();
 
 			$stmt = Database::prepare("
@@ -412,8 +444,8 @@ class SubDomains extends ApiCommand implements ResourceEntity
 			// Using nameserver, insert a task which rebuilds the server config
 			Cronjob::inserttask(TaskId::REBUILD_DNS);
 
-			Customers::increaseUsage($customer['customerid'], 'subdomains_used');
-
+			// nobody else may be allowed to send as this domain (e.g. set while it was still unknown/external)
+			Domain::removeInvalidAllowedSenders();
 			$this->logger()->logAction($this->isAdmin() ? FroxlorLogger::ADM_ACTION : FroxlorLogger::USR_ACTION, LOG_INFO, "[API] added subdomain '" . $completedomain . "'");
 
 			$result = $this->apiCall('SubDomains.get', [
@@ -565,7 +597,7 @@ class SubDomains extends ApiCommand implements ResourceEntity
 		$maybeUrl = !empty($url) ? $url : (preg_match('/^https?\:\/\//', $path) ? $path : '');
 		if ($maybeUrl !== '') {
 			$encoded = $idna->encode($maybeUrl);
-			if (!Validate::validateUrl($encoded, true)) {
+			if (!Validate::validateUrl($encoded, true) || !Validate::isWebserverConfigSafe($encoded)) {
 				Response::standardError('invaliddocumentrooturl', '', true);
 			}
 			$_doredirect = true;
@@ -696,7 +728,7 @@ class SubDomains extends ApiCommand implements ResourceEntity
 			$letsencrypt = $this->getBoolParam('letsencrypt', true, $result['letsencrypt']);
 			$http2 = $this->getBoolParam('http2', true, $result['http2']);
 			$http3 = $this->getBoolParam('http3', true, $result['http3']);
-			$hsts_maxage = $this->getParam('hsts_maxage', true, $result['hsts']);
+			$hsts_maxage = intval($this->getParam('hsts_maxage', true, $result['hsts']));
 			$hsts_sub = $this->getBoolParam('hsts_sub', true, $result['hsts_sub']);
 			$hsts_preload = $this->getBoolParam('hsts_preload', true, $result['hsts_preload']);
 		} else {
@@ -712,6 +744,7 @@ class SubDomains extends ApiCommand implements ResourceEntity
 
 		// get needed customer info to reduce the subdomain-usage-counter by one
 		$customer = $this->getCustomerData();
+		$this->checkRecordOwner($customer, $result);
 
 		$alias_stmt = Database::prepare("SELECT COUNT(`id`) AS count FROM `" . TABLE_PANEL_DOMAINS . "` WHERE `aliasdomain`= :aliasdomain");
 		$alias_check = Database::pexecute_first($alias_stmt, [
@@ -753,11 +786,14 @@ class SubDomains extends ApiCommand implements ResourceEntity
 				$isemaildomain = intval($isemaildomain);
 			} elseif ($result['parentdomainid'] != '0') {
 				$isemaildomain = $result['subcanemaildomain'] == '3' ? 1 : 0;
+			} elseif (!$this->isAdmin()) {
+				// whether a main-domain is an email-domain is up to the admin
+				$isemaildomain = $result['isemaildomain'];
 			}
 		}
 
 		// check changes of openbasedir-path variable
-		if ($openbasedir_path > 2 && $openbasedir_path < 0) {
+		if (!in_array((int)$openbasedir_path, [0, 1, 2], true)) {
 			$openbasedir_path = 0;
 		}
 
@@ -815,6 +851,7 @@ class SubDomains extends ApiCommand implements ResourceEntity
 			Database::pexecute($stmt, $params, true, true);
 			$stmt = Database::prepare("DELETE FROM `" . TABLE_MAIL_VIRTUAL . "` WHERE `customerid`= :customerid AND `domainid`= :domainid");
 			Database::pexecute($stmt, $params, true, true);
+			Domain::removeInvalidAllowedSenders();
 			$idna_convert = new IdnaWrapper();
 			$this->logger()->logAction($this->isAdmin() ? FroxlorLogger::ADM_ACTION : FroxlorLogger::USR_ACTION, LOG_NOTICE, "[API] automatically deleted mail-table entries for '" . $idna_convert->decode($result['domain']) . "'");
 		}
@@ -921,7 +958,9 @@ class SubDomains extends ApiCommand implements ResourceEntity
 					'id' => $id
 				], true, true);
 				// remove domain from acme.sh / lets encrypt if used
-				Cronjob::inserttask(TaskId::DELETE_DOMAIN_SSL, $result['domain']);
+				if (!Domain::isDomainNameUsedElsewhere($result['domain'], (int)$result['id'])) {
+					Cronjob::inserttask(TaskId::DELETE_DOMAIN_SSL, $result['domain']);
+				}
 			}
 
 			Cronjob::inserttask(TaskId::REBUILD_VHOST);
@@ -1176,6 +1215,7 @@ class SubDomains extends ApiCommand implements ResourceEntity
 
 		// get needed customer info to reduce the subdomain-usage-counter by one
 		$customer = $this->getCustomerData();
+		$this->checkRecordOwner($customer, $result);
 
 		// SubDomains.get() also returns main domains (parentdomainid = 0) owned by the customer
 		// (needed to show e.g. domain details), but customers must never be able to delete their
@@ -1190,20 +1230,17 @@ class SubDomains extends ApiCommand implements ResourceEntity
 			throw new Exception("You cannot edit this resource", 405);
 		}
 
-		if ($result['isemaildomain'] == '1') {
-			// check for e-mail addresses
-			$emails_stmt = Database::prepare("
-				SELECT COUNT(`id`) AS `count` FROM `" . TABLE_MAIL_VIRTUAL . "`
-				WHERE `customerid` = :customerid AND `domainid` = :domainid
-			");
-			$emails = Database::pexecute_first($emails_stmt, [
-				"customerid" => $customer['customerid'],
-				"domainid" => $id
-			], true, true);
+		// check for e-mail addresses (regardless of the is-email-domain flag, as the
+		// main-domain can switch it off for its subdomains without removing the addresses)
+		$emails_stmt = Database::prepare("
+			SELECT COUNT(`id`) AS `count` FROM `" . TABLE_MAIL_VIRTUAL . "` WHERE `domainid` = :domainid
+		");
+		$emails = Database::pexecute_first($emails_stmt, [
+			"domainid" => $id
+		], true, true);
 
-			if ($emails['count'] != '0') {
-				Response::standardError('domains_cantdeletedomainwithemail', '', true);
-			}
+		if ($emails['count'] != '0') {
+			Response::standardError('domains_cantdeletedomainwithemail', '', true);
 		}
 
 		if ((int)$result['aliasdomain'] !== 0) {
@@ -1218,6 +1255,8 @@ class SubDomains extends ApiCommand implements ResourceEntity
 			"customerid" => $customer['customerid'],
 			"id" => $id
 		], true, true);
+		// concurrent requests must not go on and reduce the usage more than once
+		$this->requireAffectedRow($stmt, "Domain '" . $result['domain'] . "'");
 
 		// remove connections to ips and domainredirects
 		$del_stmt = Database::prepare("
@@ -1258,10 +1297,13 @@ class SubDomains extends ApiCommand implements ResourceEntity
 		Cronjob::inserttask(TaskId::REBUILD_VHOST);
 		// Using nameserver, insert a task which rebuilds the server config
 		Cronjob::inserttask(TaskId::REBUILD_DNS);
-		// remove domains DNS from powerDNS if used, #581
-		Cronjob::inserttask(TaskId::DELETE_DOMAIN_PDNS, $result['domain']);
-		// remove domain from acme.sh / lets encrypt if used
-		Cronjob::inserttask(TaskId::DELETE_DOMAIN_SSL, $result['domain']);
+		// these tasks act on the domain-name, so skip them if another entry with the same name exists
+		if (!Domain::isDomainNameUsedElsewhere($result['domain'], (int)$result['id'])) {
+			// remove domains DNS from powerDNS if used, #581
+			Cronjob::inserttask(TaskId::DELETE_DOMAIN_PDNS, $result['domain']);
+			// remove domain from acme.sh / lets encrypt if used
+			Cronjob::inserttask(TaskId::DELETE_DOMAIN_SSL, $result['domain']);
+		}
 
 		// reduce subdomain-usage-counter
 		Customers::decreaseUsage($customer['customerid'], 'subdomains_used');

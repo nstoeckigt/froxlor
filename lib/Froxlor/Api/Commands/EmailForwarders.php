@@ -96,7 +96,7 @@ class EmailForwarders extends ApiCommand implements ResourceEntity
 
 			if (!Validate::validateEmail($destination)) {
 				Response::standardError('destinationiswrong', $destination, true);
-			} elseif ($destination == $result['email']) {
+			} elseif ($destination == $result['email'] || $destination == $result['email_full']) {
 				Response::standardError('destinationalreadyexistasmail', $destination, true);
 			} elseif (in_array($destination, $result['destination_array'])) {
 				Response::standardError('destinationalreadyexist', $destination, true);
@@ -104,6 +104,12 @@ class EmailForwarders extends ApiCommand implements ResourceEntity
 
 			// get needed customer info to reduce the email-forwarder-counter by one
 			$customer = $this->getCustomerData('email_forwarders');
+			$this->checkRecordOwner($customer, $result);
+
+			// reserve the resource atomically, the check above is based on previously read data (concurrent requests)
+			if (!Customers::reserveUsage((int)$customer['customerid'], ['email_forwarders_used' => 1])) {
+				throw new Exception("No more resources available", 406);
+			}
 
 			// add destination to address
 			$result['destination'] .= ' ' . $destination;
@@ -116,10 +122,12 @@ class EmailForwarders extends ApiCommand implements ResourceEntity
 				"cid" => $customer['customerid'],
 				"id" => $id
 			];
-			Database::pexecute($stmt, $params, true, true);
-
-			// update customer usage
-			Customers::increaseUsage($customer['customerid'], 'email_forwarders_used');
+			try {
+				Database::pexecute($stmt, $params, true, true);
+			} catch (Exception $e) {
+				Customers::decreaseUsage($customer['customerid'], 'email_forwarders_used');
+				throw $e;
+			}
 
 			$this->logger()->logAction($this->isAdmin() ? FroxlorLogger::ADM_ACTION : FroxlorLogger::USR_ACTION, LOG_NOTICE, "[API] added email forwarder for '" . $result['email_full'] . "'");
 
@@ -274,26 +282,31 @@ class EmailForwarders extends ApiCommand implements ResourceEntity
 		]);
 		$id = $result['id'];
 
-		$result['destination'] = explode(' ', $result['destination']);
-		if (isset($result['destination'][$forwarderid]) && $result['email'] != $result['destination'][$forwarderid]) {
+		$destination = $result['destination'];
+		$result['destination'] = explode(' ', $result['destination'] ?? '');
+		if (self::isForwarder($result, $forwarderid)) {
 			// get needed customer info to reduce the email-forwarder-counter by one
 			$customer = $this->getCustomerData();
+			$this->checkRecordOwner($customer, $result);
 
 			// unset it from array
 			unset($result['destination'][$forwarderid]);
 			// rebuild destination-string
 			$result['destination'] = implode(' ', $result['destination']);
-			// update in DB
+			// update in DB, but only if the destinations are still the ones the forwarder was
+			// removed from, concurrent requests must not reduce the usage more than once
 			$stmt = Database::prepare("
 				UPDATE `" . TABLE_MAIL_VIRTUAL . "` SET `destination` = :dest
-				WHERE `customerid`= :cid AND `id`= :id
+				WHERE `customerid`= :cid AND `id`= :id AND `destination` <=> :old_dest
 			");
 			$params = [
 				"dest" => FileDir::makeCorrectDestination($result['destination']),
 				"cid" => $customer['customerid'],
-				"id" => $id
+				"id" => $id,
+				"old_dest" => $destination
 			];
 			Database::pexecute($stmt, $params, true, true);
+			$this->requireAffectedRow($stmt, "Email address '" . $result['email_full'] . "'");
 
 			// update customer usage
 			Customers::decreaseUsage($customer['customerid'], 'email_forwarders_used');
@@ -306,5 +319,27 @@ class EmailForwarders extends ApiCommand implements ResourceEntity
 			return $this->response($result);
 		}
 		throw new Exception("Unknown forwarder id", 404);
+	}
+
+	/**
+	 * whether the given index of the destinations of an email-address is a forwarder, which
+	 * is neither an empty entry (no destinations at all) nor the address of its own mailbox
+	 *
+	 * @param array $email email-address with 'destination' as array
+	 * @param mixed $forwarderid
+	 *
+	 * @return bool
+	 */
+	public static function isForwarder(array $email, $forwarderid): bool
+	{
+		if (!is_array($email['destination']) || !is_numeric($forwarderid) || !isset($email['destination'][$forwarderid])) {
+			return false;
+		}
+		$entry = $email['destination'][$forwarderid];
+		if (trim($entry) == '' || $entry == $email['email']) {
+			return false;
+		}
+		// 'email' of a catchall-address is '@domain.tld', its mailbox is 'email_full'
+		return (int)$email['popaccountid'] == 0 || $entry != $email['email_full'];
 	}
 }

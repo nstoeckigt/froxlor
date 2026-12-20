@@ -1,3 +1,12 @@
+froxlor (2.3.19-dev) stable; urgency=medium
+
+  * Merge upstream v2 (2.3.19, security releases 2.3.17 - 2.3.19) into the fork
+  * VERSION=2.3.19-dev, DBVERSION=202612200
+  * Update chain: upstream steps first, fork steps appended after 2.3.19;
+    installs on 2.3.16-dev / 202610220 are moved back onto the upstream line
+
+ -- Froxlor Team <info@froxlor.org>  Sun, 20 Dec 2026 00:00:00 +0000
+
 froxlor (2.3.16-dev) stable; urgency=medium
 
   * Merge upstream v2 (2.3.16) into service-separation fork

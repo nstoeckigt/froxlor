@@ -25,6 +25,7 @@
 
 namespace Froxlor\Http;
 
+use Froxlor\Cron\Traffic\TrafficCron;
 use Froxlor\FileDir;
 use Froxlor\Froxlor;
 use Froxlor\Settings;
@@ -90,7 +91,9 @@ class Statistics
 			FileDir::makeCorrectFile($logFile),
 			$siteDomain,
 			$hostAliases,
-			$awstats_dir,
+			// awstats runs as root and follows symlinks, its data must not be
+			// kept in a folder the customer has write-access to
+			TrafficCron::getStatsStateDir('awstats', $siteDomain),
 			FileDir::makeCorrectDir(Settings::Get('system.awstats_conf')),
 			$logformat
 		];
@@ -161,7 +164,9 @@ class Statistics
 			// the customer (e.g. replacing the traffictool folder) can't make this recurse and
 			// chown an arbitrary root-owned directory outside of it
 			$homedir = FileDir::makeCorrectDir($row['documentroot']);
-			FileDir::safe_exec('chown -R ' . escapeshellarg($user) . ':' . escapeshellarg($group) . ' ' . escapeshellarg(FileDir::makeCorrectDir($dir, $homedir)));
+			// -h and no trailing slash: the folder could still be swapped for a symlink after this
+			// check, which then must not be followed
+			FileDir::safe_exec('chown -hR ' . escapeshellarg($user) . ':' . escapeshellarg($group) . ' -- ' . escapeshellarg(rtrim(FileDir::makeCorrectDir($dir, $homedir), '/')));
 		}
 	}
 }
