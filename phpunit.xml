@@ -20,6 +20,14 @@
             <exclude>vendor/froxlor/ui/tests</exclude>
             <exclude>vendor/froxlor/packages/tests</exclude>
         </testsuite>
+        <!-- fork: nstoeckigt - extension packages of the fork (path repository packages/nstoeckigt/*) -->
+        <testsuite name="Fork Packages">
+            <directory>packages/nstoeckigt/*/tests</directory>
+        </testsuite>
+        <testsuite name="Fork App">
+            <directory>tests/Fork</directory>
+        </testsuite>
+        <!-- /fork -->
     </testsuites>
     <php>
         <ini name="memory_limit" value="512M"/>

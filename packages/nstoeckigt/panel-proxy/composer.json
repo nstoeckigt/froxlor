@@ -1,0 +1,52 @@
+{
+    "$schema": "https://getcomposer.org/schema.json",
+    "name": "nstoeckigt/froxlor-panel-proxy",
+    "type": "library",
+    "description": "Unofficial froxlor v3 extension package (fork nstoeckigt/froxlor): serves the froxlor panel through its own host webserver instance (nginx or Apache) on its own ports, separate from the customer webserver.",
+    "keywords": [
+        "froxlor",
+        "package",
+        "reverse-proxy",
+        "panel"
+    ],
+    "homepage": "https://github.com/nstoeckigt/froxlor/tree/v3/packages/nstoeckigt/panel-proxy",
+    "license": "LGPL-3.0-or-later",
+    "authors": [
+        {
+            "name": "Nico Stöckigt",
+            "email": "nico@nstoeckigt.de",
+            "role": "Fork maintainer"
+        }
+    ],
+    "support": {
+        "issues": "https://github.com/nstoeckigt/froxlor/issues",
+        "source": "https://github.com/nstoeckigt/froxlor/tree/v3/packages/nstoeckigt/panel-proxy"
+    },
+    "require": {
+        "php": "^8.5",
+        "froxlor/core": "*"
+    },
+    "suggest": {
+        "froxlor/web": "lets the package refuse panel ports that the IPs/ports of the customer webserver already use"
+    },
+    "autoload": {
+        "psr-4": {
+            "Nstoeckigt\\PanelProxy\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Nstoeckigt\\PanelProxy\\Tests\\": "tests/"
+        }
+    },
+    "extra": {
+        "froxlor": {
+            "type": "package"
+        },
+        "laravel": {
+            "providers": [
+                "Nstoeckigt\\PanelProxy\\Providers\\PanelProxyServiceProvider"
+            ]
+        }
+    }
+}

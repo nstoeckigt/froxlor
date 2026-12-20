@@ -43,7 +43,8 @@
         "php": "^8.5",
         "froxlor/framework": "*",
         "laravel/framework": "^13.0",
-        "laravel/tinker": "^3.0"
+        "laravel/tinker": "^3.0",
+        "nstoeckigt/froxlor-panel-proxy": "*"
     },
     "require-dev": {
         "fakerphp/faker": "^1.23",
@@ -120,5 +121,12 @@
         "name": "froxlor",
         "type": "composer",
         "url": "https://packages.froxlor.org"
+    }, {
+        "name": "nstoeckigt-fork-packages",
+        "type": "path",
+        "url": "packages/nstoeckigt/*",
+        "options": {
+            "symlink": true
+        }
     }]
 }

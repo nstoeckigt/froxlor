@@ -41,3 +41,15 @@ path = [
 precedence = "override"
 SPDX-FileCopyrightText = ["Taylor Otwell", "2026 the froxlor Team (see AUTHORS)"]
 SPDX-License-Identifier = "MIT AND LGPL-3.0-or-later WITH LicenseRef-froxlor-Extension-Package-Exception"
+
+# fork: nstoeckigt - files of the fork's extension packages that cannot carry a license header
+[[annotations]]
+path = [
+    "packages/nstoeckigt/*/.gitattributes",
+    "packages/nstoeckigt/*/composer.json",
+    "packages/nstoeckigt/*/pint.json",
+]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 Nico Stöckigt <nico@nstoeckigt.de>"
+SPDX-License-Identifier = "LGPL-3.0-or-later WITH LicenseRef-froxlor-Extension-Package-Exception"
+# /fork
