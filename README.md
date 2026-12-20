@@ -1,3 +1,31 @@
+<!-- fork: nstoeckigt -->
+<!-- SPDX-FileCopyrightText: 2026 Nico Stöckigt <nico@nstoeckigt.de> -->
+> [!IMPORTANT]
+> **This is an unofficial fork of the Froxlor v3 application shell:
+> [nstoeckigt/froxlor](https://github.com/nstoeckigt/froxlor), branch `v3`,
+> maintained by Nico Stöckigt.** It follows upstream
+> [froxlor/froxlor](https://github.com/froxlor/froxlor) branch `main` (the v3
+> development line by the froxlor Team) and only adds fork notes and plans on
+> top, see [`docs/fork-v3-porting.md`](docs/fork-v3-porting.md).
+>
+> **The froxlor Team is not responsible for this fork's changes and does not
+> support it.** Please do not report problems with this fork to upstream
+> froxlor (GitHub, forum, Discord). Instead:
+>
+> - Issues: https://github.com/nstoeckigt/froxlor/issues
+> - Security reports: see [SECURITY.md](SECURITY.md)
+>
+> **Not for production.** Upstream v3 is in very early (pre-alpha)
+> development, and so is this branch. The fork's stable line is branch
+> [`main`](https://github.com/nstoeckigt/froxlor/tree/main): a fork of
+> Froxlor 2.x with service separation, released as Debian packages with
+> version `<upstream>+ss-<n>` (e.g. `2.3.19+ss-1`) on the fork's
+> [GitHub releases](https://github.com/nstoeckigt/froxlor/releases).
+>
+> Everything below is **upstream froxlor's** README; "this repository" there
+> means upstream froxlor/froxlor, and its links refer to upstream.
+<!-- /fork -->
+
 <p align="center">
     <a href="https://froxlor.org" target="_blank">
         <img src="https://froxlor.org/img/brand/logo_gradient_text_white.png" height="60" alt="froxlor logo">

@@ -8,7 +8,7 @@
         "management",
         "panel"
     ],
-    "homepage": "https://www.froxlor.org",
+    "homepage": "https://github.com/nstoeckigt/froxlor",
     "license": "LGPL-3.0-or-later",
     "authors": [
         {
@@ -20,15 +20,18 @@
             "name": "Maurice Preuß",
             "email": "envoyr@froxlor.org",
             "role": "Developer"
+        },
+        {
+            "name": "Nico Stöckigt",
+            "email": "nico@nstoeckigt.de",
+            "role": "Fork maintainer"
         }
     ],
     "support": {
-        "email": "team@froxlor.org",
-        "issues": "https://github.com/froxlor/froxlor/issues",
-        "forum": "https://forum.froxlor.org/",
-        "source": "https://github.com/froxlor/froxlor",
-        "docs": "https://docs.froxlor.org/",
-        "chat": "https://discord.froxlor.org/"
+        "issues": "https://github.com/nstoeckigt/froxlor/issues",
+        "source": "https://github.com/nstoeckigt/froxlor/tree/v3",
+        "security": "https://github.com/nstoeckigt/froxlor/security/advisories/new",
+        "docs": "https://docs.froxlor.org/"
     },
     "funding": [
         {
